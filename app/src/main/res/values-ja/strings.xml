@@ -9,7 +9,7 @@
     <string name="export_json">JSON書き出し</string>
     <string name="import_json">JSON読み込み</string>
     <string name="empty_places">場所はまだありません。登録してテスト通知を試してください。</string>
-    <string name="limit_warning">この端末の監視上限では%2$d件中%1$d件だけ監視できます。%3$d件は監視対象外です。古い有効場所を停止・削除すると対象を変えられます。</string>
+    <string name="limit_warning">このアプリの保守的な監視上限では%2$d件中%1$d件だけ監視できます。%3$d件は監視対象外です。古い有効場所を停止・削除すると対象を変えられます。</string>
     <string name="fence_error">一部のジオフェンスを登録できませんでした。位置情報権限と電池・位置情報設定を確認してください。</string>
     <string name="place_name">場所の名前</string>
     <string name="radius_m">半径メートル（50〜1000）</string>

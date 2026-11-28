@@ -72,6 +72,6 @@ JVM 引数を外した2回目も同じ daemon 原因だったため、3回目は
 
 - ピン入力は地図タイルを取得しないオフライン模式図であり、道路や建物が表示される完全な地図ではない。INTERNET 権禁止との両立を優先した。正確な緯度・経度は編集画面で直接直せる。
 - 検索は Android システムジオコーダーへ検索語を渡す。アプリに INTERNET 権限はないが、ジオコーダー提供者がアプリ外でネットワークを使う可能性があるため、検索画面と README に明記した。保存済みの場所・座標・メモは送信しない。
-- `LocationManager.addProximityAlert` は Android フレームワーク API で、Google Play services 依存を避けられる。deprecation 注記のある API だが API 35 の android.jar に存在し compile は通る。常時 GPS ポーリングは行わない。
+- `LocationManager.addProximityAlert` は Android フレームワーク API で、Google Play services 依存を避けられる。deprecation 注記のある API だが API 35 の android.jar に存在し compile は通る。AOSP では OS 側の geofence manager / adaptive polling に接続されるため、アプリが常時 GPS ポーリングを回す実装ではない。ただし端末ごとの実測電力は未検証。Google Play services の `GeofencingClient` が近年の標準 API であることは認識した上で、依存と配布物を増やさない判断を記録する。
 - 監視数上限は端末差を吸収するため保守的に 100 件とし、超過分は新しい更新順を優先して監視対象から外す。画面に件数と対処を表示する。
 - Android 自動バックアップは位置情報・メモを端末外へ出さない方針に合わせて無効化した。端末移行は利用者操作による JSON 書き出し / 読み込みで行う。

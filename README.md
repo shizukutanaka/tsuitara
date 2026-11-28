@@ -21,7 +21,7 @@ Tsuitara（ツイタラ）は、Google Keep の場所リマインダー消滅後
 - 場所ごとの半径: 50m〜1000m、既定 200m
 - 移動不要のテスト通知
 - 一覧、編集、削除、通知の一時停止
-- Android フレームワークの proximity alert による低消費電力検知（常時 GPS ポーリングなし）
+- Android フレームワークの proximity alert / OS 側 geofence manager による検知（アプリによる常時 GPS ポーリングなし、Google Play services 依存なし）
 - 日本語・英語リソース分離
 - JSON 書き出し / 読み込み（Storage Access Framework 経由）
 - 監視件数が保守的上限 100 件を超えた場合の明示表示
