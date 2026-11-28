@@ -1,0 +1,51 @@
+package dev.tsuitara.data
+
+enum class TriggerKind(val wireName: String) {
+    ARRIVE("arrive"),
+    LEAVE("leave"),
+    BOTH("both");
+
+    fun firesOnEnter(): Boolean = this == ARRIVE || this == BOTH
+    fun firesOnExit(): Boolean = this == LEAVE || this == BOTH
+
+    companion object {
+        fun fromWire(value: String?): TriggerKind? = entries.firstOrNull { it.wireName == value }
+    }
+}
+
+data class MemoItem(
+    val id: String,
+    val text: String,
+    val createdAtEpochMs: Long
+)
+
+data class PlaceReminder(
+    val id: String,
+    val name: String,
+    val latitude: Double,
+    val longitude: Double,
+    val radiusMeters: Float,
+    val trigger: TriggerKind,
+    val paused: Boolean,
+    val memos: List<MemoItem>,
+    val createdAtEpochMs: Long,
+    val updatedAtEpochMs: Long
+) {
+    fun normalized(): PlaceReminder = copy(
+        name = name.trim(),
+        radiusMeters = radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS),
+        memos = memos.filter { it.text.isNotBlank() }
+    )
+
+    fun isValid(): Boolean =
+        name.isNotBlank() &&
+            latitude in -90.0..90.0 &&
+            longitude in -180.0..180.0 &&
+            radiusMeters.isFinite()
+
+    companion object {
+        const val DEFAULT_RADIUS_METERS = 200f
+        const val MIN_RADIUS_METERS = 50f
+        const val MAX_RADIUS_METERS = 1000f
+    }
+}

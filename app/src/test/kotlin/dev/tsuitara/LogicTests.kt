@@ -1,0 +1,139 @@
+package dev.tsuitara
+
+import dev.tsuitara.data.DistanceMath
+import dev.tsuitara.data.GeofencePlanner
+import dev.tsuitara.data.MemoItem
+import dev.tsuitara.data.MiniJson
+import dev.tsuitara.data.PlaceReminder
+import dev.tsuitara.data.ReminderCodec
+import dev.tsuitara.data.TriggerKind
+import kotlin.math.abs
+
+private fun samplePlace(
+    id: String = "place-1",
+    updated: Long = 1000L,
+    trigger: TriggerKind = TriggerKind.BOTH,
+    paused: Boolean = false
+) = PlaceReminder(
+    id = id,
+    name = "駅前",
+    latitude = 35.681236,
+    longitude = 139.767125,
+    radiusMeters = 200f,
+    trigger = trigger,
+    paused = paused,
+    memos = listOf(MemoItem("memo-1", "牛乳を買う", 900L)),
+    createdAtEpochMs = 800L,
+    updatedAtEpochMs = updated
+)
+
+private fun check(condition: Boolean, message: String) {
+    if (!condition) throw AssertionError(message)
+}
+
+private fun checkClose(expected: Double, actual: Double, tolerance: Double, message: String) {
+    if (abs(expected - actual) > tolerance) throw AssertionError("$message: expected=$expected actual=$actual")
+}
+
+private fun testMiniJson() {
+    val source = linkedMapOf<String, Any?>(
+        "text" to "line\n\"quote\"\\unicode-猫",
+        "integer" to 42L,
+        "floating" to 12.5,
+        "truth" to true,
+        "nothing" to null,
+        "items" to listOf(1L, "x", false)
+    )
+    val encoded = MiniJson.stringify(source)
+    val decoded = MiniJson.parse(encoded) as Map<*, *>
+    check(decoded["text"] == source["text"], "JSON string round trip")
+    check(decoded["integer"] == 42L, "JSON integer round trip")
+    check(decoded["floating"] == 12.5, "JSON floating round trip")
+    check((decoded["items"] as List<*>)[2] == false, "JSON array round trip")
+    var malformed = false
+    try {
+        MiniJson.parse("{\"broken\":")
+    } catch (_: IllegalArgumentException) {
+        malformed = true
+    }
+    check(malformed, "malformed JSON must be rejected")
+    listOf("01", "1.", "{\"x\":\u0007}").forEach { invalidJson ->
+        var rejected = false
+        try {
+            MiniJson.parse(invalidJson)
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        check(rejected, "non-strict JSON must be rejected: $invalidJson")
+    }
+}
+
+private fun testCodecRoundTrip() {
+    val places = listOf(samplePlace(), samplePlace("place-2", trigger = TriggerKind.LEAVE, paused = true))
+    val encoded = ReminderCodec.exportJson(places, 2000L)
+    val outcome = ReminderCodec.importJson(encoded, 3000L)
+    check(outcome.errors.isEmpty(), "export/import should not produce errors: ${outcome.errors}")
+    check(outcome.places.size == 2, "two places should round trip")
+    val first = outcome.places.first { it.id == "place-1" }
+    check(first.name == "駅前", "name round trip")
+    checkClose(35.681236, first.latitude, 0.0000001, "latitude round trip")
+    check(first.trigger == TriggerKind.BOTH, "trigger round trip")
+    check(first.memos.single().text == "牛乳を買う", "memo round trip")
+}
+
+private fun testCodecValidationAndMerge() {
+    val invalid = """{"format":"tsuitara-reminders","version":1,"places":[{"name":"bad","latitude":200,"longitude":10,"trigger":"arrive"},{"id":"ok","name":"ok","latitude":10,"longitude":20,"trigger":"leave","memos":[]}]}"""
+    val outcome = ReminderCodec.importJson(invalid, 10L)
+    check(outcome.places.size == 1, "valid place survives invalid sibling")
+    check(outcome.errors.isNotEmpty(), "invalid place is reported")
+    val unsupported = ReminderCodec.importJson("""{"format":"tsuitara-reminders","version":99,"places":[]}""")
+    check(unsupported.errors.single().contains("unsupported"), "unsupported version is rejected")
+    val merged = ReminderCodec.mergePlaces(listOf(samplePlace("same")), listOf(samplePlace("same", updated = 2000L)))
+    check(merged.size == 2, "re-imported same ID is preserved as a copy instead of destroying local data")
+}
+
+private fun testPlanner() {
+    check(GeofencePlanner.shouldNotify(TriggerKind.ARRIVE, entering = true), "arrive fires on enter")
+    check(!GeofencePlanner.shouldNotify(TriggerKind.ARRIVE, entering = false), "arrive does not fire on exit")
+    check(GeofencePlanner.shouldNotify(TriggerKind.LEAVE, entering = false), "leave fires on exit")
+    check(!GeofencePlanner.shouldNotify(TriggerKind.LEAVE, entering = true), "leave does not fire on enter")
+    check(GeofencePlanner.shouldNotify(TriggerKind.BOTH, entering = true), "both fires on enter")
+    check(GeofencePlanner.shouldNotify(TriggerKind.BOTH, entering = false), "both fires on exit")
+
+    val places = (1..105).map { samplePlace("p$it", updated = it.toLong()) } + samplePlace("paused", updated = 9999L, paused = true)
+    val plan = GeofencePlanner.build(places, limit = 100)
+    check(plan.monitorable.size == 100, "planner respects monitoring limit")
+    check(plan.overflow.size == 5, "five active places overflow")
+    check(plan.monitorable.none { it.paused }, "paused places are not monitored")
+    check(plan.overflow.none { it.id == "paused" }, "paused place is not counted as overflow")
+    check(plan.monitorable.any { it.id == "p105" }, "newest active place is prioritized")
+    check(plan.overflow.any { it.id == "p1" }, "oldest active place overflows first")
+}
+
+private fun testDistanceAndNormalization() {
+    val oneDegreeLatitude = DistanceMath.haversineMeters(0.0, 0.0, 1.0, 0.0)
+    checkClose(111195.0, oneDegreeLatitude, 500.0, "haversine one degree latitude")
+    checkClose(0.0, DistanceMath.haversineMeters(35.0, 139.0, 35.0, 139.0), 0.001, "zero distance")
+    check(DistanceMath.validLatitude(90.0) && !DistanceMath.validLatitude(90.1), "latitude validation")
+    check(DistanceMath.validLongitude(-180.0) && !DistanceMath.validLongitude(-180.1), "longitude validation")
+    val normalized = samplePlace().copy(radiusMeters = 5000f, name = "  x  ").normalized()
+    check(normalized.radiusMeters == PlaceReminder.MAX_RADIUS_METERS, "radius is clamped to maximum")
+    check(normalized.name == "x", "name is trimmed")
+}
+
+fun main() {
+    val tests = listOf(
+        "MiniJson" to ::testMiniJson,
+        "ReminderCodec round trip" to ::testCodecRoundTrip,
+        "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
+        "GeofencePlanner" to ::testPlanner,
+        "DistanceMath and normalization" to ::testDistanceAndNormalization
+    )
+    var passed = 0
+    tests.forEach { (name, test) ->
+        test()
+        passed++
+        println("PASS $name")
+    }
+    println("ALL $passed TESTS PASSED")
+}

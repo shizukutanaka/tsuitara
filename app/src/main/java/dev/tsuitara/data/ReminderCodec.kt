@@ -1,0 +1,129 @@
+package dev.tsuitara.data
+
+import java.util.UUID
+
+data class ImportOutcome(
+    val places: List<PlaceReminder>,
+    val errors: List<String>
+)
+
+object ReminderCodec {
+    const val FORMAT_VERSION = 1
+
+    fun exportJson(places: List<PlaceReminder>, exportedAtEpochMs: Long): String {
+        val root = linkedMapOf<String, Any?>(
+            "format" to "tsuitara-reminders",
+            "version" to FORMAT_VERSION,
+            "exportedAtEpochMs" to exportedAtEpochMs,
+            "places" to places.map(::placeToJson)
+        )
+        return MiniJson.stringify(root)
+    }
+
+    fun importJson(input: String, nowEpochMs: Long = System.currentTimeMillis()): ImportOutcome {
+        val root = try {
+            MiniJson.parse(input) as? Map<*, *> ?: return ImportOutcome(emptyList(), listOf("root is not an object"))
+        } catch (error: IllegalArgumentException) {
+            return ImportOutcome(emptyList(), listOf(error.message ?: "invalid JSON"))
+        }
+        if (root.string("format") != "tsuitara-reminders") {
+            return ImportOutcome(emptyList(), listOf("not a Tsuitara backup"))
+        }
+        val version = root.long("version") ?: return ImportOutcome(emptyList(), listOf("missing version"))
+        if (version != FORMAT_VERSION.toLong()) {
+            return ImportOutcome(emptyList(), listOf("unsupported version $version"))
+        }
+        val rawPlaces = root.list("places") ?: return ImportOutcome(emptyList(), listOf("missing places"))
+        val places = mutableListOf<PlaceReminder>()
+        val errors = mutableListOf<String>()
+        rawPlaces.forEachIndexed { index, raw ->
+            val item = raw as? Map<*, *>
+            if (item == null) {
+                errors.add("place[$index] is not an object")
+                return@forEachIndexed
+            }
+            try {
+                val place = placeFromJson(item, index, nowEpochMs).normalized()
+                if (!place.isValid()) errors.add("place[$index] has invalid name or coordinates")
+                else places.add(place)
+            } catch (error: IllegalArgumentException) {
+                errors.add("place[$index]: ${error.message}")
+            }
+        }
+        return ImportOutcome(places, errors)
+    }
+
+    fun mergePlaces(existing: List<PlaceReminder>, imported: List<PlaceReminder>): List<PlaceReminder> {
+        val merged = LinkedHashMap<String, PlaceReminder>()
+        existing.forEach { merged[it.id] = it }
+        imported.forEach { importedPlace ->
+            val candidate = if (merged.containsKey(importedPlace.id)) {
+                importedPlace.copy(id = UUID.randomUUID().toString())
+            } else importedPlace
+            merged[candidate.id] = candidate
+        }
+        return merged.values.toList()
+    }
+
+    private fun placeToJson(place: PlaceReminder): Map<String, Any?> = linkedMapOf(
+        "id" to place.id,
+        "name" to place.name,
+        "latitude" to place.latitude,
+        "longitude" to place.longitude,
+        "radiusMeters" to place.radiusMeters.toDouble(),
+        "trigger" to place.trigger.wireName,
+        "paused" to place.paused,
+        "createdAtEpochMs" to place.createdAtEpochMs,
+        "updatedAtEpochMs" to place.updatedAtEpochMs,
+        "memos" to place.memos.map { memo ->
+            linkedMapOf<String, Any?>(
+                "id" to memo.id,
+                "text" to memo.text,
+                "createdAtEpochMs" to memo.createdAtEpochMs
+            )
+        }
+    )
+
+    private fun placeFromJson(map: Map<*, *>, index: Int, now: Long): PlaceReminder {
+        val trigger = TriggerKind.fromWire(map.string("trigger"))
+            ?: throw IllegalArgumentException("unknown trigger")
+        val memos = (map.list("memos") ?: emptyList<Any?>()).mapIndexedNotNull { memoIndex, raw ->
+            val memo = raw as? Map<*, *> ?: return@mapIndexedNotNull null
+            val text = memo.string("text")?.trim().orEmpty()
+            if (text.isEmpty()) null else MemoItem(
+                id = memo.string("id") ?: "imported-memo-$index-$memoIndex",
+                text = text,
+                createdAtEpochMs = memo.long("createdAtEpochMs") ?: now
+            )
+        }
+        return PlaceReminder(
+            id = map.string("id") ?: "imported-place-$index",
+            name = map.string("name").orEmpty(),
+            latitude = map.double("latitude") ?: throw IllegalArgumentException("missing latitude"),
+            longitude = map.double("longitude") ?: throw IllegalArgumentException("missing longitude"),
+            radiusMeters = (map.double("radiusMeters") ?: PlaceReminder.DEFAULT_RADIUS_METERS.toDouble()).toFloat(),
+            trigger = trigger,
+            paused = map.boolean("paused") ?: false,
+            memos = memos,
+            createdAtEpochMs = map.long("createdAtEpochMs") ?: now,
+            updatedAtEpochMs = map.long("updatedAtEpochMs") ?: now
+        )
+    }
+
+    private fun Map<*, *>.string(key: String): String? = this[key] as? String
+    private fun Map<*, *>.boolean(key: String): Boolean? = this[key] as? Boolean
+    private fun Map<*, *>.list(key: String): List<*>? = this[key] as? List<*>
+    private fun Map<*, *>.long(key: String): Long? = when (val value = this[key]) {
+        is Long -> value
+        is Int -> value.toLong()
+        is Double -> value.toLong()
+        else -> null
+    }
+    private fun Map<*, *>.double(key: String): Double? = when (val value = this[key]) {
+        is Double -> value
+        is Float -> value.toDouble()
+        is Long -> value.toDouble()
+        is Int -> value.toDouble()
+        else -> null
+    }
+}
