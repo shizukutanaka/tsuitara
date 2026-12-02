@@ -22,7 +22,7 @@ Tsuitara（ツイタラ）は、Google Keep の場所リマインダー消滅後
 - 移動不要のテスト通知
 - 一覧、編集、削除、通知の一時停止
 - Android フレームワークの proximity alert / OS 側 geofence manager による検知（アプリによる常時 GPS ポーリングなし、Google Play services 依存なし）
-- 日本語・英語リソース分離
+- 8言語のリソース分離（日本語・英語・スペイン語・ドイツ語・フランス語・ポルトガル語・韓国語・簡体字中国語）
 - JSON 書き出し / 読み込み（Storage Access Framework 経由）
 - 監視件数が保守的上限 100 件を超えた場合の明示表示
 
