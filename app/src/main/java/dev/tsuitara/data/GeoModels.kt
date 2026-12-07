@@ -33,7 +33,11 @@ data class PlaceReminder(
 ) {
     fun normalized(): PlaceReminder = copy(
         name = name.trim(),
-        radiusMeters = radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS),
+        radiusMeters = if (radiusMeters.isFinite()) {
+            radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS)
+        } else {
+            radiusMeters
+        },
         memos = memos.filter { it.text.isNotBlank() }.take(ReminderCodec.MAX_MEMOS_PER_PLACE)
     )
 
