@@ -144,6 +144,19 @@ private fun testImportBounds() {
     check(manyMemosOutcome.errors.any { it.contains("too many memos") }, "excess memos are reported")
 }
 
+private fun testMemoLimitRoundTrip() {
+    val userSaved = samplePlace().copy(
+        memos = (1..ReminderCodec.MAX_MEMOS_PER_PLACE + 1).map { MemoItem("memo-$it", "memo $it", it.toLong()) }
+    ).normalized()
+    val encoded = ReminderCodec.exportJson(listOf(userSaved), 2000L)
+    val outcome = ReminderCodec.importJson(encoded, 3000L)
+    check(outcome.errors.isEmpty(), "a place saved at the memo limit should re-import: ${outcome.errors}")
+    val restored = outcome.places.single()
+    check(restored.memos.size == ReminderCodec.MAX_MEMOS_PER_PLACE, "memo count is capped consistently before storage and import")
+    check(restored.memos.first().text == "memo 1", "first memo survives memo cap round trip")
+    check(restored.memos.last().text == "memo ${ReminderCodec.MAX_MEMOS_PER_PLACE}", "last in-limit memo survives memo cap round trip")
+}
+
 private fun testRegisteredSignatureCodec() {
     val entries = setOf(
         RegisteredSignatureCodec.encode("place-1", "sig-1"),
@@ -201,6 +214,7 @@ fun main() {
         "ReminderCodec round trip" to ::testCodecRoundTrip,
         "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
         "Import bounds" to ::testImportBounds,
+        "Memo limit round trip" to ::testMemoLimitRoundTrip,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
         "DistanceMath and normalization" to ::testDistanceAndNormalization
