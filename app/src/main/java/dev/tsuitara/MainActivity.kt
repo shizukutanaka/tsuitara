@@ -30,6 +30,7 @@ import android.widget.Toast
 import dev.tsuitara.data.DistanceMath
 import dev.tsuitara.data.GeofencePlanner
 import dev.tsuitara.data.PlaceReminder
+import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.ReminderStore
 import dev.tsuitara.data.TriggerKind
 import dev.tsuitara.geo.GeofenceScheduler
@@ -560,7 +561,7 @@ class MainActivity : Activity() {
 
     private fun importFromUri(uri: Uri) {
         try {
-            val json = contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            val json = contentResolver.openInputStream(uri)?.use { ReminderCodec.readUtf8Bounded(it) }
                 ?: throw IllegalStateException("No input stream")
             val outcome = store.importJson(json)
             refreshData()

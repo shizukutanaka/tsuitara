@@ -7,6 +7,7 @@ import dev.tsuitara.data.MiniJson
 import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.TriggerKind
+import java.io.ByteArrayInputStream
 import kotlin.math.abs
 
 private fun samplePlace(
@@ -102,6 +103,46 @@ private fun testCodecValidationAndMerge() {
     check(merged.size == 2, "re-imported same ID is preserved as a copy instead of destroying local data")
 }
 
+private fun testImportBounds() {
+    val padding = "x".repeat(ReminderCodec.MAX_BACKUP_BYTES)
+    val oversized = """{"format":"tsuitara-reminders","version":1,"places":[],"padding":"$padding"}"""
+    val oversizedOutcome = ReminderCodec.importJson(oversized, 10L)
+    check(oversizedOutcome.errors.singleOrNull()?.contains("maximum size") == true, "oversized backup text is rejected")
+
+    val stream = ByteArrayInputStream(ByteArray(ReminderCodec.MAX_BACKUP_BYTES + 1) { ' '.code.toByte() })
+    var streamRejected = false
+    try {
+        ReminderCodec.readUtf8Bounded(stream)
+    } catch (_: IllegalArgumentException) {
+        streamRejected = true
+    }
+    check(streamRejected, "oversized backup stream is rejected while reading")
+
+    val manyPlaces = buildString {
+        append("""{"format":"tsuitara-reminders","version":1,"places":[""")
+        repeat(ReminderCodec.MAX_PLACES + 1) { index ->
+            if (index > 0) append(',')
+            append("""{"name":"x","latitude":10,"longitude":20,"trigger":"arrive"}""")
+        }
+        append("]}")
+    }
+    val manyPlacesOutcome = ReminderCodec.importJson(manyPlaces, 10L)
+    check(manyPlacesOutcome.places.size == ReminderCodec.MAX_PLACES, "place imports are capped")
+    check(manyPlacesOutcome.errors.any { it.contains("too many places") }, "excess places are reported")
+
+    val manyMemos = buildString {
+        append("""{"format":"tsuitara-reminders","version":1,"places":[{"name":"x","latitude":10,"longitude":20,"trigger":"arrive","memos":[""")
+        repeat(ReminderCodec.MAX_MEMOS_PER_PLACE + 1) { index ->
+            if (index > 0) append(',')
+            append("""{"text":"m"}""")
+        }
+        append("]}]}")
+    }
+    val manyMemosOutcome = ReminderCodec.importJson(manyMemos, 10L)
+    check(manyMemosOutcome.places.isEmpty(), "a place with excessive memos is rejected")
+    check(manyMemosOutcome.errors.any { it.contains("too many memos") }, "excess memos are reported")
+}
+
 private fun testPlanner() {
     check(GeofencePlanner.shouldNotify(TriggerKind.ARRIVE, entering = true), "arrive fires on enter")
     check(!GeofencePlanner.shouldNotify(TriggerKind.ARRIVE, entering = false), "arrive does not fire on exit")
@@ -136,6 +177,7 @@ fun main() {
         "MiniJson" to ::testMiniJson,
         "ReminderCodec round trip" to ::testCodecRoundTrip,
         "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
+        "Import bounds" to ::testImportBounds,
         "GeofencePlanner" to ::testPlanner,
         "DistanceMath and normalization" to ::testDistanceAndNormalization
     )

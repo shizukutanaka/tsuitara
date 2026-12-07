@@ -1,5 +1,7 @@
 package dev.tsuitara.data
 
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.util.UUID
 
 data class ImportOutcome(
@@ -9,6 +11,25 @@ data class ImportOutcome(
 
 object ReminderCodec {
     const val FORMAT_VERSION = 1
+    const val MAX_BACKUP_BYTES = 1024 * 1024
+    const val MAX_PLACES = 1000
+    const val MAX_MEMOS_PER_PLACE = 100
+
+    fun readUtf8Bounded(input: InputStream, maxBytes: Int = MAX_BACKUP_BYTES): String {
+        require(maxBytes >= 0) { "maxBytes must be non-negative" }
+        val output = ByteArrayOutputStream(minOf(maxBytes, 8192))
+        val buffer = ByteArray(8192)
+        while (true) {
+            if (output.size() == maxBytes) {
+                if (input.read() >= 0) throw IllegalArgumentException("backup exceeds maximum size")
+                break
+            }
+            val read = input.read(buffer, 0, minOf(buffer.size, maxBytes - output.size()))
+            if (read < 0) break
+            output.write(buffer, 0, read)
+        }
+        return String(output.toByteArray(), Charsets.UTF_8)
+    }
 
     fun exportJson(places: List<PlaceReminder>, exportedAtEpochMs: Long): String {
         val root = linkedMapOf<String, Any?>(
@@ -21,6 +42,9 @@ object ReminderCodec {
     }
 
     fun importJson(input: String, nowEpochMs: Long = System.currentTimeMillis()): ImportOutcome {
+        if (input.length > MAX_BACKUP_BYTES) {
+            return ImportOutcome(emptyList(), listOf("backup exceeds maximum size"))
+        }
         val root = try {
             MiniJson.parse(input) as? Map<*, *> ?: return ImportOutcome(emptyList(), listOf("root is not an object"))
         } catch (error: IllegalArgumentException) {
@@ -36,7 +60,10 @@ object ReminderCodec {
         val rawPlaces = root.list("places") ?: return ImportOutcome(emptyList(), listOf("missing places"))
         val places = mutableListOf<PlaceReminder>()
         val errors = mutableListOf<String>()
-        rawPlaces.forEachIndexed { index, raw ->
+        if (rawPlaces.size > MAX_PLACES) {
+            errors.add("too many places; only the first $MAX_PLACES were imported")
+        }
+        rawPlaces.take(MAX_PLACES).forEachIndexed { index, raw ->
             val item = raw as? Map<*, *>
             if (item == null) {
                 errors.add("place[$index] is not an object")
@@ -87,7 +114,11 @@ object ReminderCodec {
     private fun placeFromJson(map: Map<*, *>, index: Int, now: Long): PlaceReminder {
         val trigger = TriggerKind.fromWire(map.string("trigger"))
             ?: throw IllegalArgumentException("unknown trigger")
-        val memos = (map.list("memos") ?: emptyList<Any?>()).mapIndexedNotNull { memoIndex, raw ->
+        val rawMemos = map.list("memos") ?: emptyList<Any?>()
+        if (rawMemos.size > MAX_MEMOS_PER_PLACE) {
+            throw IllegalArgumentException("too many memos")
+        }
+        val memos = rawMemos.mapIndexedNotNull { memoIndex, raw ->
             val memo = raw as? Map<*, *> ?: return@mapIndexedNotNull null
             val text = memo.string("text")?.trim().orEmpty()
             if (text.isEmpty()) null else MemoItem(
