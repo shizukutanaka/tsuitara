@@ -120,8 +120,8 @@ object ReminderCodec {
         }
         val memos = rawMemos.mapIndexedNotNull { memoIndex, raw ->
             val memo = raw as? Map<*, *> ?: return@mapIndexedNotNull null
-            val text = memo.string("text")?.trim().orEmpty()
-            if (text.isEmpty()) null else MemoItem(
+            val text = memo.string("text").orEmpty()
+            if (text.isBlank()) null else MemoItem(
                 id = memo.string("id") ?: "imported-memo-$index-$memoIndex",
                 text = text,
                 createdAtEpochMs = memo.long("createdAtEpochMs") ?: now

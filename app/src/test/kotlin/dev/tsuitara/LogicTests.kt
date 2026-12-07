@@ -157,6 +157,22 @@ private fun testMemoLimitRoundTrip() {
     check(restored.memos.last().text == "memo ${ReminderCodec.MAX_MEMOS_PER_PLACE}", "last in-limit memo survives memo cap round trip")
 }
 
+private fun testMemoWhitespaceRoundTrip() {
+    val stored = samplePlace().copy(
+        memos = listOf(
+            MemoItem("memo-space", "  leading and trailing  ", 901L),
+            MemoItem("memo-lines", "\nleading newline and trailing newline\n", 902L),
+            MemoItem("memo-tab", "\tleading tab and trailing tab\t", 903L)
+        )
+    ).normalized()
+    val encoded = ReminderCodec.exportJson(listOf(stored), 2000L)
+    val outcome = ReminderCodec.importJson(encoded, 3000L)
+    check(outcome.errors.isEmpty(), "whitespace-containing memos should re-import: ${outcome.errors}")
+    val restored = outcome.places.single()
+    check(restored.memos.size == 3, "all non-blank whitespace-containing memos survive")
+    check(restored.memos.map { it.text } == stored.memos.map { it.text }, "memo edge whitespace round trip")
+}
+
 private fun testRegisteredSignatureCodec() {
     val entries = setOf(
         RegisteredSignatureCodec.encode("place-1", "sig-1"),
@@ -215,6 +231,7 @@ fun main() {
         "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
         "Import bounds" to ::testImportBounds,
         "Memo limit round trip" to ::testMemoLimitRoundTrip,
+        "Memo whitespace round trip" to ::testMemoWhitespaceRoundTrip,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
         "DistanceMath and normalization" to ::testDistanceAndNormalization
