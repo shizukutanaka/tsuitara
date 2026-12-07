@@ -7,6 +7,7 @@ import dev.tsuitara.data.MiniJson
 import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.TriggerKind
+import dev.tsuitara.geo.RegisteredSignatureCodec
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
 
@@ -143,6 +144,28 @@ private fun testImportBounds() {
     check(manyMemosOutcome.errors.any { it.contains("too many memos") }, "excess memos are reported")
 }
 
+private fun testRegisteredSignatureCodec() {
+    val entries = setOf(
+        RegisteredSignatureCodec.encode("place-1", "sig-1"),
+        RegisteredSignatureCodec.encode("home|station", "sig-2"),
+        RegisteredSignatureCodec.encode("a", "sigA"),
+        RegisteredSignatureCodec.encode("a|b", "sigB")
+    )
+    val decoded = RegisteredSignatureCodec.decode(entries)
+    check(decoded["place-1"] == "sig-1", "registered signature round trip")
+    check(decoded["home|station"] == "sig-2", "pipe-containing ID round trip")
+    check(decoded["a"] == "sigA", "prefix ID is not overwritten by pipe-containing sibling")
+    check(decoded["a|b"] == "sigB", "pipe-containing ID coexists with prefix ID")
+    check(decoded.size == 4, "all registered signature entries survive decoding")
+
+    val legacy = RegisteredSignatureCodec.decode(setOf(
+        "legacy-place|10:20:200:arrive",
+        "legacy|pipe|10:20:200:leave"
+    ))
+    check(legacy["legacy-place"] == "10:20:200:arrive", "existing saved entries remain readable")
+    check(legacy["legacy|pipe"] == "10:20:200:leave", "existing pipe-containing entries become unambiguous")
+}
+
 private fun testPlanner() {
     check(GeofencePlanner.shouldNotify(TriggerKind.ARRIVE, entering = true), "arrive fires on enter")
     check(!GeofencePlanner.shouldNotify(TriggerKind.ARRIVE, entering = false), "arrive does not fire on exit")
@@ -178,6 +201,7 @@ fun main() {
         "ReminderCodec round trip" to ::testCodecRoundTrip,
         "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
         "Import bounds" to ::testImportBounds,
+        "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
         "DistanceMath and normalization" to ::testDistanceAndNormalization
     )

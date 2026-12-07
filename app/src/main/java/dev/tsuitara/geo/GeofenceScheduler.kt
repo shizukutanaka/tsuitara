@@ -92,14 +92,14 @@ class GeofenceScheduler(private val context: Context) {
     ).joinToString(":")
 
     private fun readRegisteredSignatures(): Map<String, String> =
-        prefs.getStringSet(KEY_ACTIVE_SIGNATURES, emptySet()).orEmpty().mapNotNull { entry ->
-            val separator = entry.indexOf('|')
-            if (separator <= 0) null else entry.substring(0, separator) to entry.substring(separator + 1)
-        }.toMap()
+        RegisteredSignatureCodec.decode(prefs.getStringSet(KEY_ACTIVE_SIGNATURES, emptySet()).orEmpty())
 
     private fun writeRegisteredSignatures(signatures: Map<String, String>) {
         prefs.edit()
-            .putStringSet(KEY_ACTIVE_SIGNATURES, signatures.map { (id, signature) -> "$id|$signature" }.toSet())
+            .putStringSet(
+                KEY_ACTIVE_SIGNATURES,
+                signatures.map { (id, signature) -> RegisteredSignatureCodec.encode(id, signature) }.toSet()
+            )
             .apply()
     }
 

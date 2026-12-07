@@ -43,6 +43,7 @@ PURE_FILES=(
   "$ROOT/app/src/main/java/dev/tsuitara/data/GeofencePlan.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/data/MiniJson.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/data/ReminderCodec.kt"
+  "$ROOT/app/src/main/java/dev/tsuitara/geo/RegisteredSignatureCodec.kt"
 )
 "$KOTLINC" "${PURE_FILES[@]}" "$ROOT/app/src/test/kotlin/dev/tsuitara/LogicTests.kt" -Xmetadata-version=1.9 -include-runtime -d "$V/tsuitara-tests.jar"
 java -jar "$V/tsuitara-tests.jar"
