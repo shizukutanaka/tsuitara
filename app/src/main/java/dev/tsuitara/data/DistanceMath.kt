@@ -1,5 +1,6 @@
 package dev.tsuitara.data
 
+import java.math.BigDecimal
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.pow
@@ -19,4 +20,7 @@ object DistanceMath {
 
     fun validLatitude(value: Double): Boolean = value in -90.0..90.0
     fun validLongitude(value: Double): Boolean = value in -180.0..180.0
+
+    fun editableCoordinate(value: Double): String =
+        if (value.isFinite()) BigDecimal.valueOf(value).stripTrailingZeros().toPlainString() else value.toString()
 }

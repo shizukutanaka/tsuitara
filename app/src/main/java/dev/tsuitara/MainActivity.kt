@@ -403,12 +403,12 @@ class MainActivity : Activity() {
         }
         val latInput = EditText(this).apply {
             hint = getString(R.string.latitude)
-            setText(formatCoordinate(existing?.latitude ?: latitude))
+            setText(DistanceMath.editableCoordinate(existing?.latitude ?: latitude))
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         }
         val lonInput = EditText(this).apply {
             hint = getString(R.string.longitude)
-            setText(formatCoordinate(existing?.longitude ?: longitude))
+            setText(DistanceMath.editableCoordinate(existing?.longitude ?: longitude))
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL or InputType.TYPE_NUMBER_FLAG_SIGNED
         }
         val triggerLabels = listOf(

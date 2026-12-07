@@ -225,6 +225,32 @@ private fun testNonFiniteRadiusValidation() {
     check(!samplePlace().copy(radiusMeters = Float.NaN).normalized().isValid(), "NaN radius remains invalid after normalization")
 }
 
+private fun testEditableCoordinateText() {
+    listOf(
+        35.68123612345678,
+        139.76712598765432,
+        0.0000001,
+        90.0,
+        -90.0,
+        180.0,
+        -180.0,
+        90.0000004,
+        -90.0000004,
+        180.0000004,
+        -180.0000004
+    ).forEach { value ->
+        val text = DistanceMath.editableCoordinate(value)
+        val parsed = text.toDoubleOrNull()
+        check(parsed != null && parsed.toBits() == value.toBits(), "editable coordinate text preserves exact value: value=$value text=$text parsed=$parsed")
+        check(!text.contains('E') && !text.contains('e'), "editable coordinate text stays plain decimal: $text")
+    }
+    check(DistanceMath.editableCoordinate(90.0) == "90", "whole coordinates do not gain fixed-precision zero padding")
+    check(!DistanceMath.validLatitude(DistanceMath.editableCoordinate(90.0000004).toDouble()), "out-of-range latitude is not rounded back into range before validation")
+    check(!DistanceMath.validLatitude(DistanceMath.editableCoordinate(-90.0000004).toDouble()), "out-of-range negative latitude is not rounded back into range before validation")
+    check(!DistanceMath.validLongitude(DistanceMath.editableCoordinate(180.0000004).toDouble()), "out-of-range longitude is not rounded back into range before validation")
+    check(!DistanceMath.validLongitude(DistanceMath.editableCoordinate(-180.0000004).toDouble()), "out-of-range negative longitude is not rounded back into range before validation")
+}
+
 private fun testDistanceAndNormalization() {
     val oneDegreeLatitude = DistanceMath.haversineMeters(0.0, 0.0, 1.0, 0.0)
     checkClose(111195.0, oneDegreeLatitude, 500.0, "haversine one degree latitude")
@@ -247,6 +273,7 @@ fun main() {
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,
+        "Editable coordinate text" to ::testEditableCoordinateText,
         "DistanceMath and normalization" to ::testDistanceAndNormalization
     )
     var passed = 0
