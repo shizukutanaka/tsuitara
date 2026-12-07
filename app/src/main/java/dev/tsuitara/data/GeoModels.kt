@@ -34,7 +34,7 @@ data class PlaceReminder(
     fun normalized(): PlaceReminder = copy(
         name = name.trim(),
         radiusMeters = radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS),
-        memos = memos.filter { it.text.isNotBlank() }
+        memos = memos.filter { it.text.isNotBlank() }.take(ReminderCodec.MAX_MEMOS_PER_PLACE)
     )
 
     fun isValid(): Boolean =
