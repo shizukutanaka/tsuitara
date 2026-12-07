@@ -213,6 +213,18 @@ private fun testPlanner() {
     check(plan.overflow.any { it.id == "p1" }, "oldest active place overflows first")
 }
 
+private fun testNonFiniteRadiusValidation() {
+    listOf("1e309", "-1e309", "1e39", "-1e39").forEach { radius ->
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[{"name":"probe","latitude":10,"longitude":20,"radiusMeters":$radius,"trigger":"arrive"}]}"""
+        val outcome = ReminderCodec.importJson(json, 10L)
+        check(outcome.places.isEmpty(), "non-finite radius must not be imported as a clamped finite radius: $radius")
+        check(outcome.errors.isNotEmpty(), "non-finite radius import is reported: $radius")
+    }
+    check(!samplePlace().copy(radiusMeters = Float.POSITIVE_INFINITY).normalized().isValid(), "positive infinite radius remains invalid after normalization")
+    check(!samplePlace().copy(radiusMeters = Float.NEGATIVE_INFINITY).normalized().isValid(), "negative infinite radius remains invalid after normalization")
+    check(!samplePlace().copy(radiusMeters = Float.NaN).normalized().isValid(), "NaN radius remains invalid after normalization")
+}
+
 private fun testDistanceAndNormalization() {
     val oneDegreeLatitude = DistanceMath.haversineMeters(0.0, 0.0, 1.0, 0.0)
     checkClose(111195.0, oneDegreeLatitude, 500.0, "haversine one degree latitude")
@@ -234,6 +246,7 @@ fun main() {
         "Memo whitespace round trip" to ::testMemoWhitespaceRoundTrip,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
+        "Non-finite radius validation" to ::testNonFiniteRadiusValidation,
         "DistanceMath and normalization" to ::testDistanceAndNormalization
     )
     var passed = 0
