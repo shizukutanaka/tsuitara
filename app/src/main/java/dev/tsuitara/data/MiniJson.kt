@@ -1,6 +1,8 @@
 package dev.tsuitara.data
 
 object MiniJson {
+    private const val MAX_DEPTH = 64
+
     fun parse(input: String): Any? {
         val parser = Parser(input)
         val value = parser.parseValue()
@@ -15,7 +17,8 @@ object MiniJson {
         return out.toString()
     }
 
-    private fun writeValue(out: StringBuilder, value: Any?) {
+    private fun writeValue(out: StringBuilder, value: Any?, depth: Int = 0) {
+        if (depth >= MAX_DEPTH) throw IllegalArgumentException("JSON nesting too deep")
         when (value) {
             null -> out.append("null")
             is String -> writeString(out, value)
@@ -35,7 +38,7 @@ object MiniJson {
                     first = false
                     writeString(out, key)
                     out.append(':')
-                    writeValue(out, child)
+                    writeValue(out, child, depth + 1)
                 }
                 out.append('}')
             }
@@ -43,7 +46,7 @@ object MiniJson {
                 out.append('[')
                 value.forEachIndexed { index, child ->
                     if (index > 0) out.append(',')
-                    writeValue(out, child)
+                    writeValue(out, child, depth + 1)
                 }
                 out.append(']')
             }
@@ -81,12 +84,13 @@ object MiniJson {
             while (position < input.length && input[position].isWhitespace()) position++
         }
 
-        fun parseValue(): Any? {
+        fun parseValue(depth: Int = 0): Any? {
+            if (depth >= MAX_DEPTH) fail("JSON nesting too deep")
             skipWhitespace()
             if (atEnd()) fail("Unexpected end of JSON")
             return when (input[position]) {
-                '{' -> parseObject()
-                '[' -> parseArray()
+                '{' -> parseObject(depth + 1)
+                '[' -> parseArray(depth + 1)
                 '"' -> parseString()
                 't' -> parseLiteral("true", true)
                 'f' -> parseLiteral("false", false)
@@ -96,7 +100,7 @@ object MiniJson {
             }
         }
 
-        private fun parseObject(): Map<String, Any?> {
+        private fun parseObject(depth: Int): Map<String, Any?> {
             expect('{')
             val result = LinkedHashMap<String, Any?>()
             skipWhitespace()
@@ -107,20 +111,20 @@ object MiniJson {
                 val key = parseString()
                 skipWhitespace()
                 expect(':')
-                result[key] = parseValue()
+                result[key] = parseValue(depth)
                 skipWhitespace()
                 if (consume('}')) return result
                 expect(',')
             }
         }
 
-        private fun parseArray(): List<Any?> {
+        private fun parseArray(depth: Int): List<Any?> {
             expect('[')
             val result = mutableListOf<Any?>()
             skipWhitespace()
             if (consume(']')) return result
             while (true) {
-                result.add(parseValue())
+                result.add(parseValue(depth))
                 skipWhitespace()
                 if (consume(']')) return result
                 expect(',')
