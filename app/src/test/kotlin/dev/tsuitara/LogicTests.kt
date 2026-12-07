@@ -88,6 +88,16 @@ private fun testCodecValidationAndMerge() {
     check(outcome.errors.isNotEmpty(), "invalid place is reported")
     val unsupported = ReminderCodec.importJson("""{"format":"tsuitara-reminders","version":99,"places":[]}""")
     check(unsupported.errors.single().contains("unsupported"), "unsupported version is rejected")
+    val deepNested = buildString {
+        repeat(20_000) { append('[') }
+        append('0')
+        repeat(20_000) { append(']') }
+    }
+    val deepOutcome = ReminderCodec.importJson(
+        """{"format":"tsuitara-reminders","version":1,"places":[],"extra":$deepNested}""",
+        10L
+    )
+    check(deepOutcome.errors.singleOrNull()?.contains("too deep") == true, "deeply nested JSON is rejected")
     val merged = ReminderCodec.mergePlaces(listOf(samplePlace("same")), listOf(samplePlace("same", updated = 2000L)))
     check(merged.size == 2, "re-imported same ID is preserved as a copy instead of destroying local data")
 }
