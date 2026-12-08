@@ -171,7 +171,8 @@ private fun testImportBounds() {
         append("]}]}")
     }
     val manyMemosOutcome = ReminderCodec.importJson(manyMemos, 10L)
-    check(manyMemosOutcome.places.isEmpty(), "a place with excessive memos is rejected")
+    check(manyMemosOutcome.places.size == 1, "a place with excessive memos remains importable within the cap")
+    check(manyMemosOutcome.places.single().memos.size == ReminderCodec.MAX_MEMOS_PER_PLACE, "excessive memo imports are capped")
     check(manyMemosOutcome.errors.any { it.contains("too many memos") }, "excess memos are reported")
 }
 
@@ -186,6 +187,22 @@ private fun testMemoLimitRoundTrip() {
     check(restored.memos.size == ReminderCodec.MAX_MEMOS_PER_PLACE, "memo count is capped consistently before storage and import")
     check(restored.memos.first().text == "memo 1", "first memo survives memo cap round trip")
     check(restored.memos.last().text == "memo ${ReminderCodec.MAX_MEMOS_PER_PLACE}", "last in-limit memo survives memo cap round trip")
+}
+
+private fun testLegacyMemoOverflowImport() {
+    val legacyMemos = (1..ReminderCodec.MAX_MEMOS_PER_PLACE + 1).joinToString(",") { index ->
+        """{"id":"memo-$index","text":"memo $index","createdAtEpochMs":${900L + index}}"""
+    }
+    val json = """{"format":"tsuitara-reminders","version":1,"exportedAtEpochMs":2000,"places":[{"id":"legacy-many","name":"old backup place","latitude":35.681236,"longitude":139.767125,"radiusMeters":200,"trigger":"both","paused":true,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[$legacyMemos]},{"id":"sibling","name":"sibling","latitude":36,"longitude":140,"radiusMeters":300,"trigger":"arrive","paused":false,"createdAtEpochMs":801,"updatedAtEpochMs":1001,"memos":[]}]}"""
+    val outcome = ReminderCodec.importJson(json, 3000L)
+    check(outcome.places.size == 2, "a legacy backup place over the memo cap must not drop the whole place or hide valid siblings")
+    check(outcome.errors.any { it.contains("place[0]") && it.contains("too many memos") }, "legacy memo overflow is reported")
+    val restored = outcome.places.first { it.id == "legacy-many" }
+    check(restored.memos.size == ReminderCodec.MAX_MEMOS_PER_PLACE, "legacy memo overflow remains bounded at the memo cap")
+    check(restored.memos.first().text == "memo 1", "first in-cap legacy memo survives")
+    check(restored.memos.last().text == "memo ${ReminderCodec.MAX_MEMOS_PER_PLACE}", "last in-cap legacy memo survives")
+    check(restored.memos.none { it.text == "memo ${ReminderCodec.MAX_MEMOS_PER_PLACE + 1}" }, "memo data beyond the cap stays excluded")
+    check(restored.paused, "legacy place flags survive bounded memo import")
 }
 
 private fun testMemoWhitespaceRoundTrip() {
@@ -485,6 +502,7 @@ fun main() {
         "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
         "Import bounds" to ::testImportBounds,
         "Memo limit round trip" to ::testMemoLimitRoundTrip,
+        "Legacy memo overflow import" to ::testLegacyMemoOverflowImport,
         "Memo length round trip" to ::testMemoLengthRoundTrip,
         "Memo whitespace round trip" to ::testMemoWhitespaceRoundTrip,
         "Unicode escape round trip" to ::testUnicodeEscapeRoundTrip,
