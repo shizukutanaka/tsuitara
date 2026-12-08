@@ -45,9 +45,10 @@ PURE_FILES=(
   "$ROOT/app/src/main/java/dev/tsuitara/data/ReminderCodec.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/RegisteredSignatureCodec.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/NotificationKeys.kt"
+  "$ROOT/app/src/main/java/dev/tsuitara/geo/ProximityPendingIntentFlags.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/TransitionThrottle.kt"
 )
-"$KOTLINC" "${PURE_FILES[@]}" "$ROOT/app/src/test/kotlin/dev/tsuitara/LogicTests.kt" -Xmetadata-version=1.9 -include-runtime -d "$V/tsuitara-tests.jar"
+"$KOTLINC" "${PURE_FILES[@]}" "$ROOT/app/src/test/kotlin/dev/tsuitara/LogicTests.kt" -Xmetadata-version=1.9 -classpath "$ANDROID_JAR" -include-runtime -d "$V/tsuitara-tests.jar"
 java -jar "$V/tsuitara-tests.jar"
 while IFS= read -r file; do MAIN_FILES+=("$file"); done < <(find "$ROOT/app/src/main/java" -name '*.kt' | sort)
 "$KOTLINC" "${MAIN_FILES[@]}" -Xmetadata-version=1.9 -classpath "$ANDROID_JAR:$V/r-classes" -d "$V/android-classes"
