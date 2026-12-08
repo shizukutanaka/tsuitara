@@ -40,4 +40,7 @@ object DistanceMath {
 
     fun editableCoordinate(value: Double): String =
         if (value.isFinite()) BigDecimal.valueOf(value).stripTrailingZeros().toPlainString() else value.toString()
+
+    fun editableRadius(value: Float): String =
+        if (value.isFinite()) BigDecimal(value.toString()).stripTrailingZeros().toPlainString() else value.toString()
 }
