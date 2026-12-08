@@ -344,6 +344,31 @@ private fun testRestoredTransitionObservation() {
     )
 }
 
+private fun testMergedLegacyObservationState() {
+    val existingInside = samplePlace("same").copy(lastObservedInside = true)
+    val importedStateless = samplePlace("same", updated = 2000L)
+    val merged = ReminderCodec.mergePlaces(listOf(existingInside), listOf(importedStateless))
+    check(merged.size == 2, "same-ID legacy import remains a preserved copy")
+    val statelessCopy = merged.single { it.id != "same" }
+    check(statelessCopy.lastObservedInside == true, "same-shape legacy copy inherits the existing observed state")
+    check(
+        TransitionObservation.isRepeatedState(statelessCopy.lastObservedInside, entering = true),
+        "the first enter broadcast for a same-shape legacy copy is suppressed as a duplicate initial event"
+    )
+
+    val importedOutside = samplePlace("same", updated = 2000L).copy(lastObservedInside = false)
+    val explicitCopy = ReminderCodec.mergePlaces(listOf(existingInside), listOf(importedOutside)).single { it.id != "same" }
+    check(explicitCopy.lastObservedInside == false, "an explicitly restored observed state is not overwritten")
+
+    val resizedImport = samplePlace("same", updated = 2000L).copy(radiusMeters = 300f)
+    val resizedCopy = ReminderCodec.mergePlaces(listOf(existingInside), listOf(resizedImport)).single { it.id != "same" }
+    check(resizedCopy.lastObservedInside == null, "a changed-shape legacy copy does not inherit the old observed state")
+
+    val movedImport = samplePlace("same", updated = 2000L).copy(latitude = 35.000001)
+    val movedCopy = ReminderCodec.mergePlaces(listOf(existingInside), listOf(movedImport)).single { it.id != "same" }
+    check(movedCopy.lastObservedInside == null, "a moved legacy copy does not inherit the old observed state")
+}
+
 private fun testMonitoringRestoreTriggers() {
     check(MonitoringRestore.shouldRestore(MonitoringRestore.BOOT_COMPLETED_ACTION), "device boot restores monitoring")
     check(MonitoringRestore.shouldRestore(MonitoringRestore.MY_PACKAGE_REPLACED_ACTION), "app replacement restores monitoring")
@@ -765,6 +790,7 @@ fun main() {
         "Stored reminder size boundary" to ::testStoredReminderSizeBoundary,
         "Unicode escape round trip" to ::testUnicodeEscapeRoundTrip,
         "Restored transition observation" to ::testRestoredTransitionObservation,
+        "Merged legacy observation state" to ::testMergedLegacyObservationState,
         "Monitoring restore triggers" to ::testMonitoringRestoreTriggers,
         "Interrupted force restore recovery" to ::testInterruptedForceRestoreRecovery,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
