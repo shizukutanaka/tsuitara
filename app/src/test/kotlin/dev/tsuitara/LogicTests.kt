@@ -8,6 +8,7 @@ import dev.tsuitara.data.MiniJson
 import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.TriggerKind
+import dev.tsuitara.geo.MonitoringRestore
 import dev.tsuitara.geo.NotificationKeys
 import dev.tsuitara.geo.ProximityPendingIntentFlags
 import dev.tsuitara.geo.RegisteredSignatureCodec
@@ -223,6 +224,15 @@ private fun testUnicodeEscapeRoundTrip() {
     )
 }
 
+private fun testMonitoringRestoreTriggers() {
+    check(MonitoringRestore.shouldRestore(MonitoringRestore.BOOT_COMPLETED_ACTION), "device boot restores monitoring")
+    check(MonitoringRestore.shouldRestore(MonitoringRestore.MY_PACKAGE_REPLACED_ACTION), "app replacement restores monitoring")
+    check(MonitoringRestore.BOOT_COMPLETED_ACTION == "android.intent.action.BOOT_COMPLETED", "boot action matches the platform broadcast")
+    check(MonitoringRestore.MY_PACKAGE_REPLACED_ACTION == "android.intent.action.MY_PACKAGE_REPLACED", "package replacement action matches the platform broadcast")
+    check(!MonitoringRestore.shouldRestore(null), "missing action does not restore monitoring")
+    check(!MonitoringRestore.shouldRestore("android.intent.action.PACKAGE_REPLACED"), "other package replacement broadcasts do not restore this app's monitoring")
+}
+
 private fun testRegisteredSignatureCodec() {
     val entries = setOf(
         RegisteredSignatureCodec.encode("place-1", "sig-1"),
@@ -386,6 +396,7 @@ fun main() {
         "Memo limit round trip" to ::testMemoLimitRoundTrip,
         "Memo whitespace round trip" to ::testMemoWhitespaceRoundTrip,
         "Unicode escape round trip" to ::testUnicodeEscapeRoundTrip,
+        "Monitoring restore triggers" to ::testMonitoringRestoreTriggers,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,

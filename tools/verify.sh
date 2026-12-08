@@ -43,6 +43,7 @@ PURE_FILES=(
   "$ROOT/app/src/main/java/dev/tsuitara/data/GeofencePlan.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/data/MiniJson.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/data/ReminderCodec.kt"
+  "$ROOT/app/src/main/java/dev/tsuitara/geo/MonitoringRestore.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/RegisteredSignatureCodec.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/NotificationKeys.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/ProximityPendingIntentFlags.kt"
@@ -67,7 +68,24 @@ if base_keys != ja_keys:
 manifest = (root / "app/src/main/AndroidManifest.xml").read_text()
 if "android.permission.INTERNET" in manifest:
     raise SystemExit("INTERNET permission unexpectedly present")
+android_ns = "{http://schemas.android.com/apk/res/android}"
+manifest_root = ET.fromstring(manifest)
+boot_receiver = None
+for receiver in manifest_root.findall("./application/receiver"):
+    if receiver.attrib.get(android_ns + "name") == ".geo.BootReceiver":
+        boot_receiver = receiver
+        break
+if boot_receiver is None:
+    raise SystemExit("BootReceiver is missing from manifest")
+receiver_actions = {
+    action.attrib.get(android_ns + "name")
+    for action in boot_receiver.findall("./intent-filter/action")
+}
+for required_action in ("android.intent.action.BOOT_COMPLETED", "android.intent.action.MY_PACKAGE_REPLACED"):
+    if required_action not in receiver_actions:
+        raise SystemExit(f"monitoring restore broadcast missing from BootReceiver: {required_action}")
 print("RESOURCE XML AND TRANSLATION KEYS VALID")
+print("MONITORING RESTORE BROADCASTS REGISTERED")
 PYCHECK
 echo 'ANDROID SOURCES COMPILE AGAINST android.jar'
 echo 'INTERNET PERMISSION ABSENT'
