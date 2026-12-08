@@ -14,6 +14,7 @@ import dev.tsuitara.geo.ProximityPendingIntentFlags
 import dev.tsuitara.geo.RegisteredSignatureCodec
 import dev.tsuitara.geo.TransitionThrottle
 import java.io.ByteArrayInputStream
+import java.math.BigDecimal
 import kotlin.math.abs
 
 private fun samplePlace(
@@ -55,7 +56,7 @@ private fun testMiniJson() {
     val decoded = MiniJson.parse(encoded) as Map<*, *>
     check(decoded["text"] == source["text"], "JSON string round trip")
     check(decoded["integer"] == 42L, "JSON integer round trip")
-    check(decoded["floating"] == 12.5, "JSON floating round trip")
+    check((decoded["floating"] as BigDecimal).compareTo(BigDecimal("12.5")) == 0, "JSON floating round trip")
     check((decoded["items"] as List<*>)[2] == false, "JSON array round trip")
     var malformed = false
     try {
@@ -285,6 +286,48 @@ private fun testNonFiniteRadiusValidation() {
     check(!samplePlace().copy(radiusMeters = Float.NaN).normalized().isValid(), "NaN radius remains invalid after normalization")
 }
 
+private fun testCoordinateNumericRangeValidation() {
+    val validPlace = """{"id":"ok","name":"ok","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"memos":[]}"""
+    val hugeCoordinate = "999999999999999999999999"
+    val hugeJson = """{"format":"tsuitara-reminders","version":1,"places":[$validPlace,{"id":"bad","name":"bad","latitude":$hugeCoordinate,"longitude":20,"trigger":"arrive","paused":false,"memos":[]}]}"""
+    val hugeOutcome = ReminderCodec.importJson(hugeJson, 10L)
+    check(hugeOutcome.places.map { it.id } == listOf("ok"), "a huge out-of-range coordinate must not reject the valid sibling")
+    check(hugeOutcome.errors.any { it.contains("place[1]") }, "a huge out-of-range coordinate is reported")
+
+    listOf(
+        "latitude" to "90.0000000000000000000000000001",
+        "latitude" to "-90.0000000000000000000000000001",
+        "longitude" to "180.0000000000000000000000000001",
+        "longitude" to "-180.0000000000000000000000000001"
+    ).forEach { (field, coordinate) ->
+        val latitude = if (field == "latitude") coordinate else "10"
+        val longitude = if (field == "longitude") coordinate else "20"
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[$validPlace,{"id":"bad","name":"bad","latitude":$latitude,"longitude":$longitude,"trigger":"arrive","paused":false,"memos":[]}]}"""
+        val outcome = ReminderCodec.importJson(json, 10L)
+        check(outcome.places.map { it.id } == listOf("ok"), "out-of-range $field must not round into a boundary coordinate: $coordinate")
+        check(outcome.errors.any { it.contains("place[1]") }, "out-of-range $field is reported: $coordinate")
+    }
+
+    check(DistanceMath.parseLatitudeInput("90") == 90.0, "latitude input accepts the upper boundary")
+    check(DistanceMath.parseLongitudeInput("180") == 180.0, "longitude input accepts the upper boundary")
+    listOf(
+        "90.0000000000000000000000000001",
+        "-90.0000000000000000000000000001"
+    ).forEach { input ->
+        check(DistanceMath.parseLatitudeInput(input) == null, "out-of-range latitude input does not round into a boundary: $input")
+    }
+    listOf(
+        "180.0000000000000000000000000001",
+        "-180.0000000000000000000000000001"
+    ).forEach { input ->
+        check(DistanceMath.parseLongitudeInput(input) == null, "out-of-range longitude input does not round into a boundary: $input")
+    }
+    listOf("NaN", "Infinity", "-Infinity", "abc", "0x1.0p1", "10d").forEach { input ->
+        check(DistanceMath.parseLatitudeInput(input) == null, "non-decimal latitude input is rejected: $input")
+        check(DistanceMath.parseLongitudeInput(input) == null, "non-decimal longitude input is rejected: $input")
+    }
+}
+
 private fun testEditableCoordinateText() {
     listOf(
         35.68123612345678,
@@ -400,6 +443,7 @@ fun main() {
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,
+        "Coordinate numeric range validation" to ::testCoordinateNumericRangeValidation,
         "Editable coordinate text" to ::testEditableCoordinateText,
         "Notification keys" to ::testNotificationKeys,
         "Proximity pending intent flags" to ::testProximityPendingIntentFlags,

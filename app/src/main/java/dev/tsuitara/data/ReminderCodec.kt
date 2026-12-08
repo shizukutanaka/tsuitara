@@ -2,6 +2,8 @@ package dev.tsuitara.data
 
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
+import java.math.BigDecimal
+import java.math.BigInteger
 import java.util.UUID
 
 data class ImportOutcome(
@@ -127,11 +129,19 @@ object ReminderCodec {
                 createdAtEpochMs = memo.long("createdAtEpochMs") ?: now
             )
         }
+        val latitude = map.double("latitude") ?: throw IllegalArgumentException("missing latitude")
+        val longitude = map.double("longitude") ?: throw IllegalArgumentException("missing longitude")
+        if (!coordinateInRange(map["latitude"], MIN_LATITUDE, MAX_LATITUDE)) {
+            throw IllegalArgumentException("latitude out of range")
+        }
+        if (!coordinateInRange(map["longitude"], MIN_LONGITUDE, MAX_LONGITUDE)) {
+            throw IllegalArgumentException("longitude out of range")
+        }
         return PlaceReminder(
             id = map.string("id") ?: "imported-place-$index",
             name = map.string("name").orEmpty(),
-            latitude = map.double("latitude") ?: throw IllegalArgumentException("missing latitude"),
-            longitude = map.double("longitude") ?: throw IllegalArgumentException("missing longitude"),
+            latitude = latitude,
+            longitude = longitude,
             radiusMeters = (map.double("radiusMeters") ?: PlaceReminder.DEFAULT_RADIUS_METERS.toDouble()).toFloat(),
             trigger = trigger,
             paused = map.boolean("paused") ?: throw IllegalArgumentException("missing or invalid paused"),
@@ -141,6 +151,33 @@ object ReminderCodec {
         )
     }
 
+    private fun decimalValue(value: Any?): BigDecimal? = when (value) {
+        is BigDecimal -> value
+        is BigInteger -> BigDecimal(value)
+        is Long -> BigDecimal.valueOf(value)
+        is Int -> BigDecimal.valueOf(value.toLong())
+        is Double -> if (value.isFinite()) BigDecimal.valueOf(value) else null
+        is Float -> if (value.isFinite()) BigDecimal.valueOf(value.toDouble()) else null
+        else -> null
+    }
+
+    private fun coordinateInRange(value: Any?, minimum: BigDecimal, maximum: BigDecimal): Boolean {
+        val decimal = decimalValue(value) ?: return false
+        return decimal.compareTo(minimum) >= 0 && decimal.compareTo(maximum) <= 0
+    }
+
+    private fun exactLong(value: BigDecimal): Long? = try {
+        value.longValueExact()
+    } catch (_: ArithmeticException) {
+        null
+    }
+
+    private fun exactLong(value: BigInteger): Long? = try {
+        value.longValueExact()
+    } catch (_: ArithmeticException) {
+        null
+    }
+
     private fun Map<*, *>.string(key: String): String? = this[key] as? String
     private fun Map<*, *>.boolean(key: String): Boolean? = this[key] as? Boolean
     private fun Map<*, *>.list(key: String): List<*>? = this[key] as? List<*>
@@ -148,6 +185,9 @@ object ReminderCodec {
         is Long -> value
         is Int -> value.toLong()
         is Double -> value.toLong()
+        is Float -> value.toLong()
+        is BigDecimal -> exactLong(value)
+        is BigInteger -> exactLong(value)
         else -> null
     }
     private fun Map<*, *>.double(key: String): Double? = when (val value = this[key]) {
@@ -155,6 +195,13 @@ object ReminderCodec {
         is Float -> value.toDouble()
         is Long -> value.toDouble()
         is Int -> value.toDouble()
+        is BigDecimal -> value.toDouble()
+        is BigInteger -> value.toDouble()
         else -> null
     }
+
+    private val MIN_LATITUDE = BigDecimal("-90")
+    private val MAX_LATITUDE = BigDecimal("90")
+    private val MIN_LONGITUDE = BigDecimal("-180")
+    private val MAX_LONGITUDE = BigDecimal("180")
 }
