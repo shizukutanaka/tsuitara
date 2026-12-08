@@ -7,6 +7,7 @@ import dev.tsuitara.data.MiniJson
 import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.TriggerKind
+import dev.tsuitara.geo.NotificationKeys
 import dev.tsuitara.geo.RegisteredSignatureCodec
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
@@ -276,6 +277,27 @@ private fun testEditableCoordinateText() {
     check(!DistanceMath.validLongitude(DistanceMath.editableCoordinate(-180.0000004).toDouble()), "out-of-range negative longitude is not rounded back into range before validation")
 }
 
+private fun testNotificationKeys() {
+    val first = samplePlace(id = "Aa")
+    val second = samplePlace(id = "BB")
+    check(first.id.hashCode() == second.id.hashCode(), "probe IDs exercise the former raw hash collision")
+
+    val firstKeys = listOf(
+        NotificationKeys.test(first),
+        NotificationKeys.transition(first, entering = true),
+        NotificationKeys.transition(first, entering = false)
+    )
+    val secondKeys = listOf(
+        NotificationKeys.test(second),
+        NotificationKeys.transition(second, entering = true),
+        NotificationKeys.transition(second, entering = false)
+    )
+    check(firstKeys.map { it.id }.toSet().size == 3, "test, enter, and exit notification IDs remain distinct")
+    check(firstKeys.map { it.id } == secondKeys.map { it.id }, "transition kind IDs remain stable across places")
+    val compositeKeys = (firstKeys + secondKeys).map { it.tag to it.id }.toSet()
+    check(compositeKeys.size == 6, "exact place ID tags keep simultaneous notifications distinct despite equal hashes")
+}
+
 private fun testDistanceAndNormalization() {
     val oneDegreeLatitude = DistanceMath.haversineMeters(0.0, 0.0, 1.0, 0.0)
     checkClose(111195.0, oneDegreeLatitude, 500.0, "haversine one degree latitude")
@@ -300,6 +322,7 @@ fun main() {
         "GeofencePlanner" to ::testPlanner,
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,
         "Editable coordinate text" to ::testEditableCoordinateText,
+        "Notification keys" to ::testNotificationKeys,
         "DistanceMath and normalization" to ::testDistanceAndNormalization
     )
     var passed = 0

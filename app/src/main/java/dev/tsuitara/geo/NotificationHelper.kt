@@ -18,7 +18,7 @@ class NotificationHelper(private val context: Context) {
     }
 
     fun sendTest(place: PlaceReminder) {
-        show(place, context.getString(R.string.test_notification_title, place.name), TEST_OFFSET)
+        show(place, context.getString(R.string.test_notification_title, place.name), NotificationKeys.test(place))
     }
 
     fun sendTransition(place: PlaceReminder, entering: Boolean) {
@@ -26,10 +26,10 @@ class NotificationHelper(private val context: Context) {
             if (entering) R.string.arrived_title else R.string.left_title,
             place.name
         )
-        show(place, title, if (entering) ENTER_OFFSET else EXIT_OFFSET)
+        show(place, title, NotificationKeys.transition(place, entering))
     }
 
-    private fun show(place: PlaceReminder, title: String, offset: Int) {
+    private fun show(place: PlaceReminder, title: String, key: NotificationKey) {
         createChannel()
         val memoText = place.memos.joinToString("\n") { it.text }
             .ifBlank { context.getString(R.string.memo_fallback) }
@@ -48,7 +48,7 @@ class NotificationHelper(private val context: Context) {
             .setAutoCancel(true)
             .setCategory(Notification.CATEGORY_REMINDER)
             .build()
-        manager.notify(place.id.hashCode() + offset, notification)
+        manager.notify(key.tag, key.id, notification)
     }
 
     private fun createChannel() {
@@ -63,8 +63,5 @@ class NotificationHelper(private val context: Context) {
 
     companion object {
         private const val CHANNEL_ID = "place-reminders"
-        private const val TEST_OFFSET = 100000
-        private const val ENTER_OFFSET = 200000
-        private const val EXIT_OFFSET = 300000
     }
 }
