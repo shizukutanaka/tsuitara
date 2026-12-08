@@ -56,7 +56,9 @@ object MiniJson {
 
     private fun writeString(out: StringBuilder, value: String) {
         out.append('"')
-        for (ch in value) {
+        var index = 0
+        while (index < value.length) {
+            val ch = value[index]
             when (ch) {
                 '"' -> out.append("\\\"")
                 '\\' -> out.append("\\\\")
@@ -65,13 +67,27 @@ object MiniJson {
                 '\n' -> out.append("\\n")
                 '\r' -> out.append("\\r")
                 '\t' -> out.append("\\t")
-                else -> {
-                    if (ch < ' ') out.append("\\u").append(ch.code.toString(16).padStart(4, '0'))
-                    else out.append(ch)
+                else -> when {
+                    ch < ' ' -> writeUnicodeEscape(out, ch)
+                    ch in '\uD800'..'\uDBFF' -> {
+                        if (index + 1 < value.length && value[index + 1] in '\uDC00'..'\uDFFF') {
+                            out.append(ch).append(value[index + 1])
+                            index++
+                        } else {
+                            writeUnicodeEscape(out, ch)
+                        }
+                    }
+                    ch in '\uDC00'..'\uDFFF' -> writeUnicodeEscape(out, ch)
+                    else -> out.append(ch)
                 }
             }
+            index++
         }
         out.append('"')
+    }
+
+    private fun writeUnicodeEscape(out: StringBuilder, ch: Char) {
+        out.append("\\u").append(ch.code.toString(16).padStart(4, '0'))
     }
 
     private class Parser(private val input: String) {

@@ -200,6 +200,27 @@ private fun testMemoWhitespaceRoundTrip() {
     check(restored.memos.map { it.text } == stored.memos.map { it.text }, "memo edge whitespace round trip")
 }
 
+private fun testUnicodeEscapeRoundTrip() {
+    val memoTexts = listOf(
+        "valid 😀 pair",
+        "before" + '\uD800' + "after",
+        "before" + '\uDC00' + "after"
+    )
+    val stored = samplePlace().copy(
+        memos = memoTexts.mapIndexed { index, text -> MemoItem("memo-$index", text, 900L + index) }
+    ).normalized()
+    val encoded = ReminderCodec.exportJson(listOf(stored), 2000L)
+    val transported = String(encoded.toByteArray(Charsets.UTF_8), Charsets.UTF_8)
+    val outcome = ReminderCodec.importJson(transported, 3000L)
+    check(outcome.errors.isEmpty(), "unicode memo round trip should not produce errors: ${outcome.errors}")
+    val restored = outcome.places.single()
+    check(restored.memos.map { it.text } == memoTexts, "valid and escaped unicode memo text survives UTF-8 backup transport")
+    check(
+        ReminderCodec.exportJson(listOf(restored), 2000L) == encoded,
+        "unicode memo backup bytes remain stable across a second export"
+    )
+}
+
 private fun testRegisteredSignatureCodec() {
     val entries = setOf(
         RegisteredSignatureCodec.encode("place-1", "sig-1"),
@@ -355,6 +376,7 @@ fun main() {
         "Import bounds" to ::testImportBounds,
         "Memo limit round trip" to ::testMemoLimitRoundTrip,
         "Memo whitespace round trip" to ::testMemoWhitespaceRoundTrip,
+        "Unicode escape round trip" to ::testUnicodeEscapeRoundTrip,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,
