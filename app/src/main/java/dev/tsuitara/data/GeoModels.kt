@@ -32,7 +32,7 @@ data class PlaceReminder(
     val updatedAtEpochMs: Long
 ) {
     fun normalized(): PlaceReminder = copy(
-        name = name.trim(),
+        name = normalizedName(name),
         radiusMeters = if (radiusMeters.isFinite()) {
             radiusMeters.coerceIn(MIN_RADIUS_METERS, MAX_RADIUS_METERS)
         } else {
@@ -43,6 +43,7 @@ data class PlaceReminder(
 
     fun isValid(): Boolean =
         name.isNotBlank() &&
+            name.length <= MAX_NAME_CHARS &&
             latitude in -90.0..90.0 &&
             longitude in -180.0..180.0 &&
             radiusMeters.isFinite()
@@ -51,5 +52,13 @@ data class PlaceReminder(
         const val DEFAULT_RADIUS_METERS = 200f
         const val MIN_RADIUS_METERS = 50f
         const val MAX_RADIUS_METERS = 1000f
+        const val MAX_NAME_CHARS = 1024
+
+        private fun normalizedName(name: String): String {
+            val trimmed = name.trim()
+            if (trimmed.length <= MAX_NAME_CHARS) return trimmed
+            val capped = trimmed.substring(0, MAX_NAME_CHARS)
+            return if (capped.last() in '\uD800'..'\uDBFF') capped.dropLast(1) else capped
+        }
     }
 }

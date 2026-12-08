@@ -423,6 +423,22 @@ private fun testTransitionThrottle() {
     check(dispatch(TransitionThrottle.SUPPRESSION_WINDOW_MS + 10_000L, entering = false), "exit notification recovers after the suppression window")
 }
 
+private fun testNameLengthRoundTrip() {
+    val maxNameChars = PlaceReminder.MAX_NAME_CHARS
+    val backupBreakingName = "a".repeat(ReminderCodec.MAX_BACKUP_BYTES)
+    val stored = samplePlace().copy(name = backupBreakingName).normalized()
+    check(stored.name.length == maxNameChars, "extremely long place names are capped before storage")
+    check(!samplePlace().copy(name = backupBreakingName).isValid(), "uncapped extremely long place names are invalid")
+    val encoded = ReminderCodec.exportJson(listOf(stored), 2000L)
+    val outcome = ReminderCodec.importJson(encoded, 3000L)
+    check(outcome.errors.isEmpty(), "a place saved at the name limit should re-import: ${outcome.errors}")
+    check(outcome.places.single().name == stored.name, "capped place name round trip")
+
+    val pairBoundaryName = "a".repeat(maxNameChars - 1) + "😀"
+    val truncated = samplePlace().copy(name = pairBoundaryName).normalized().name
+    check(truncated == "a".repeat(maxNameChars - 1), "name length cap does not leave a split surrogate pair")
+}
+
 private fun testDistanceAndNormalization() {
     val oneDegreeLatitude = DistanceMath.haversineMeters(0.0, 0.0, 1.0, 0.0)
     checkClose(111195.0, oneDegreeLatitude, 500.0, "haversine one degree latitude")
@@ -453,6 +469,7 @@ fun main() {
         "Notification keys" to ::testNotificationKeys,
         "Proximity pending intent flags" to ::testProximityPendingIntentFlags,
         "Transition throttle" to ::testTransitionThrottle,
+        "Name length round trip" to ::testNameLengthRoundTrip,
         "DistanceMath and normalization" to ::testDistanceAndNormalization
     )
     var passed = 0
