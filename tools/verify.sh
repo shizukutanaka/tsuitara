@@ -44,6 +44,8 @@ PURE_FILES=(
   "$ROOT/app/src/main/java/dev/tsuitara/data/MiniJson.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/data/ReminderCodec.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/MonitoringRestore.kt"
+  "$ROOT/app/src/main/java/dev/tsuitara/geo/GeofenceRefreshController.kt"
+  "$ROOT/app/src/main/java/dev/tsuitara/geo/RegistrationPorts.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/RegisteredSignatureCodec.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/NotificationKeys.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/ProximityPendingIntentFlags.kt"

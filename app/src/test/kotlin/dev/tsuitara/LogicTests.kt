@@ -8,10 +8,13 @@ import dev.tsuitara.data.MiniJson
 import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.TriggerKind
+import dev.tsuitara.geo.GeofenceRefreshController
 import dev.tsuitara.geo.MonitoringRestore
 import dev.tsuitara.geo.NotificationKeys
 import dev.tsuitara.geo.ProximityPendingIntentFlags
+import dev.tsuitara.geo.ProximityRegistrationPort
 import dev.tsuitara.geo.RegisteredSignatureCodec
+import dev.tsuitara.geo.RegisteredSignaturePort
 import dev.tsuitara.geo.TransitionThrottle
 import java.io.ByteArrayInputStream
 import java.math.BigDecimal
@@ -278,6 +281,83 @@ private fun testMonitoringRestoreTriggers() {
     check(!MonitoringRestore.shouldRestore("android.intent.action.PACKAGE_REPLACED"), "other package replacement broadcasts do not restore this app's monitoring")
 }
 
+private class ProbeProximityRegistrations : ProximityRegistrationPort {
+    val active = linkedSetOf<String>()
+    val additions = mutableListOf<String>()
+    val removals = mutableListOf<String>()
+    var fatalAfterAdditions: Int? = null
+
+    override fun add(place: PlaceReminder) {
+        active += place.id
+        additions += place.id
+        if (additions.size == fatalAfterAdditions) throw AssertionError("simulated process termination")
+    }
+
+    override fun remove(placeId: String) {
+        active -= placeId
+        removals += placeId
+    }
+
+    fun clearActiveForReboot() {
+        active.clear()
+    }
+
+    fun clearLog() {
+        additions.clear()
+        removals.clear()
+    }
+}
+
+private class ProbeRegisteredSignatures : RegisteredSignaturePort {
+    private var signatures = emptyMap<String, String>()
+    val synchronousWrites = mutableListOf<Map<String, String>>()
+
+    override fun read(): Map<String, String> = signatures
+
+    override fun write(signatures: Map<String, String>, synchronous: Boolean) {
+        this.signatures = signatures
+        if (synchronous) synchronousWrites += signatures
+    }
+}
+
+private fun testInterruptedForceRestoreRecovery() {
+    val places = listOf(
+        samplePlace("restore-a", updated = 3000L),
+        samplePlace("restore-b", updated = 2000L),
+        samplePlace("restore-c", updated = 1000L)
+    )
+    val ids = places.map { it.id }.toSet()
+    val proximity = ProbeProximityRegistrations()
+    val signatures = ProbeRegisteredSignatures()
+    val controller = GeofenceRefreshController(proximity, signatures)
+
+    controller.refresh(places)
+    check(proximity.active.toSet() == ids, "initial registration probe setup incomplete")
+    proximity.clearLog()
+    controller.refresh(places, force = true)
+    check(signatures.synchronousWrites.firstOrNull()?.isEmpty() == true, "force restore clears durable registrations before rebuilding")
+    check(signatures.synchronousWrites.lastOrNull()?.keys == ids, "completed force restore durably records every registration")
+
+    proximity.clearActiveForReboot()
+    proximity.clearLog()
+    proximity.fatalAfterAdditions = 1
+    var interrupted = false
+    try {
+        controller.refresh(places, force = true)
+    } catch (_: AssertionError) {
+        interrupted = true
+    }
+    check(interrupted, "interrupted restore probe did not interrupt registration")
+    check(proximity.active.size == 1, "interrupted restore probe should leave a partial system registration")
+    check(signatures.read().isEmpty(), "interrupted force restore must not leave stale durable registrations")
+
+    proximity.fatalAfterAdditions = null
+    proximity.clearLog()
+    controller.refresh(places)
+    check(proximity.active.toSet() == ids, "a later refresh must restore places missing after interrupted force restore")
+    check(signatures.read().keys == ids, "recovered refresh records every restored place")
+}
+
 private fun testRegisteredSignatureCodec() {
     val entries = setOf(
         RegisteredSignatureCodec.encode("place-1", "sig-1"),
@@ -507,6 +587,7 @@ fun main() {
         "Memo whitespace round trip" to ::testMemoWhitespaceRoundTrip,
         "Unicode escape round trip" to ::testUnicodeEscapeRoundTrip,
         "Monitoring restore triggers" to ::testMonitoringRestoreTriggers,
+        "Interrupted force restore recovery" to ::testInterruptedForceRestoreRecovery,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,
