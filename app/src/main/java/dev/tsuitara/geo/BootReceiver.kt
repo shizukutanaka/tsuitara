@@ -7,7 +7,7 @@ import dev.tsuitara.data.ReminderStore
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
+        if (!MonitoringRestore.shouldRestore(intent.action)) return
         GeofenceScheduler(context).refresh(ReminderStore(context).load(), force = true)
     }
 }
