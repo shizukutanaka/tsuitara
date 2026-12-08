@@ -62,6 +62,12 @@ data class PlaceReminder(
         return listOf(latitudeBits, longitudeBits, radiusBits).joinToString(":")
     }
 
+    fun withPaused(paused: Boolean, updatedAtEpochMs: Long): PlaceReminder = copy(
+        paused = paused,
+        updatedAtEpochMs = updatedAtEpochMs,
+        lastObservedInside = if (this.paused != paused) null else lastObservedInside
+    )
+
     fun isValid(): Boolean =
         name.isNotBlank() &&
             name.length <= MAX_NAME_CHARS &&

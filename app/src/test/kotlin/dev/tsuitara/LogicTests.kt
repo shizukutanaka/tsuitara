@@ -369,6 +369,38 @@ private fun testMergedLegacyObservationState() {
     check(movedCopy.lastObservedInside == null, "a moved legacy copy does not inherit the old observed state")
 }
 
+private fun testPauseInvalidatesTransitionObservation() {
+    val arrived = samplePlace().copy(lastObservedInside = true)
+    val paused = arrived.withPaused(paused = true, updatedAtEpochMs = 2000L)
+    check(paused.paused, "pause flag changes")
+    check(paused.updatedAtEpochMs == 2000L, "pause updates the modification timestamp")
+    check(paused.lastObservedInside == null, "pausing invalidates the last continuously observed state")
+
+    val resumed = paused.withPaused(paused = false, updatedAtEpochMs = 3000L)
+    check(!resumed.paused, "resume flag changes")
+    check(resumed.lastObservedInside == null, "resuming does not resurrect stale observation state")
+    check(
+        !TransitionObservation.isRepeatedState(resumed.lastObservedInside, entering = true),
+        "an enter after movement outside during a pause is not suppressed as a duplicate"
+    )
+
+    val departed = samplePlace().copy(lastObservedInside = false)
+    val resumedAfterGapInside = departed
+        .withPaused(paused = true, updatedAtEpochMs = 2000L)
+        .withPaused(paused = false, updatedAtEpochMs = 3000L)
+    check(
+        !TransitionObservation.isRepeatedState(resumedAfterGapInside.lastObservedInside, entering = false),
+        "an exit after movement inside during a pause is not suppressed as a duplicate"
+    )
+
+    val legacyPaused = samplePlace(paused = true).copy(lastObservedInside = true)
+    val legacyResumed = legacyPaused.withPaused(paused = false, updatedAtEpochMs = 4000L)
+    check(legacyResumed.lastObservedInside == null, "resuming a legacy paused place drops its stale observation state")
+
+    val continuouslyMonitored = arrived.withPaused(paused = false, updatedAtEpochMs = 2500L)
+    check(continuouslyMonitored.lastObservedInside == true, "rewriting the same active pause state preserves continuous observation")
+}
+
 private fun testMonitoringRestoreTriggers() {
     check(MonitoringRestore.shouldRestore(MonitoringRestore.BOOT_COMPLETED_ACTION), "device boot restores monitoring")
     check(MonitoringRestore.shouldRestore(MonitoringRestore.MY_PACKAGE_REPLACED_ACTION), "app replacement restores monitoring")
@@ -823,6 +855,7 @@ fun main() {
         "Unicode escape round trip" to ::testUnicodeEscapeRoundTrip,
         "Restored transition observation" to ::testRestoredTransitionObservation,
         "Merged legacy observation state" to ::testMergedLegacyObservationState,
+        "Pause invalidates transition observation" to ::testPauseInvalidatesTransitionObservation,
         "Monitoring restore triggers" to ::testMonitoringRestoreTriggers,
         "Interrupted force restore recovery" to ::testInterruptedForceRestoreRecovery,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
