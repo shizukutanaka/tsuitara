@@ -49,6 +49,13 @@ class ReminderStore(context: Context) {
     }
 
     @Synchronized
+    fun updateObservedInside(id: String, inside: Boolean) {
+        replaceAll(load().map {
+            if (it.id == id) it.copy(lastObservedInside = inside) else it
+        })
+    }
+
+    @Synchronized
     fun exportJson(): String = ReminderCodec.exportJson(load(), System.currentTimeMillis())
 
     @Synchronized

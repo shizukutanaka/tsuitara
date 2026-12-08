@@ -19,6 +19,7 @@ import dev.tsuitara.geo.TransitionNotificationLimiter
 import dev.tsuitara.geo.TransitionNotificationMark
 import dev.tsuitara.geo.TransitionNotificationMarkCodec
 import dev.tsuitara.geo.TransitionNotificationMarkStore
+import dev.tsuitara.geo.TransitionObservation
 import dev.tsuitara.geo.TransitionThrottle
 import java.io.ByteArrayInputStream
 import java.math.BigDecimal
@@ -296,6 +297,50 @@ private fun testUnicodeEscapeRoundTrip() {
     check(
         ReminderCodec.exportJson(listOf(restored), 2000L) == encoded,
         "unicode memo backup bytes remain stable across a second export"
+    )
+}
+
+private fun testRestoredTransitionObservation() {
+    listOf(true, false).forEach { inside ->
+        val stored = samplePlace().copy(lastObservedInside = inside)
+        val encoded = ReminderCodec.exportJson(listOf(stored), 2000L)
+        val outcome = ReminderCodec.importJson(encoded, 3000L)
+        check(outcome.errors.isEmpty(), "observed inside state round trip should not produce errors: ${outcome.errors}")
+        val restored = outcome.places.single()
+        check(restored.lastObservedInside == inside, "observed inside state round trip: $inside")
+        check(ReminderCodec.exportJson(listOf(restored), 2000L) == encoded, "observed inside state backup bytes remain stable: $inside")
+    }
+
+    val unknownEncoded = ReminderCodec.exportJson(listOf(samplePlace()), 2000L)
+    check(!unknownEncoded.contains("lastObservedInside"), "unknown observed inside state is omitted")
+    val unknown = ReminderCodec.importJson(unknownEncoded, 3000L).places.single()
+    check(unknown.lastObservedInside == null, "old backups without observed inside state remain importable")
+
+    listOf(
+        "string" to """"lastObservedInside":"true",""",
+        "number" to """"lastObservedInside":1,""",
+        "null" to """"lastObservedInside":null,"""
+    ).forEach { (label, stateFragment) ->
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"p","name":"probe","latitude":35,"longitude":139,"trigger":"arrive","paused":false,$stateFragment"memos":[]}]}"""
+        val outcome = ReminderCodec.importJson(json, 10L)
+        check(outcome.places.isEmpty(), "invalid observed inside state is rejected when $label")
+        check(outcome.errors.any { it.contains("lastObservedInside") }, "invalid observed inside state is reported when $label")
+    }
+
+    check(!TransitionObservation.isRepeatedState(null, entering = true), "unknown observed state does not suppress an enter transition")
+    check(!TransitionObservation.isRepeatedState(null, entering = false), "unknown observed state does not suppress an exit transition")
+    check(TransitionObservation.isRepeatedState(true, entering = true), "re-registration inside an already observed place is recognized as repeated state")
+    check(!TransitionObservation.isRepeatedState(true, entering = false), "an exit after observed arrival remains a real transition")
+    check(TransitionObservation.isRepeatedState(false, entering = false), "re-registration outside an already observed place is recognized as repeated state")
+    check(!TransitionObservation.isRepeatedState(false, entering = true), "an enter after observed departure remains a real transition")
+
+    val restoredInside = ReminderCodec.importJson(
+        ReminderCodec.exportJson(listOf(samplePlace("restored").copy(lastObservedInside = true)), 2000L),
+        3000L
+    ).places.single()
+    check(
+        TransitionObservation.isRepeatedState(restoredInside.lastObservedInside, entering = true),
+        "the first enter broadcast after restoring an already arrived place is suppressed as a duplicate initial event"
     )
 }
 
@@ -719,6 +764,7 @@ fun main() {
         "Memo whitespace round trip" to ::testMemoWhitespaceRoundTrip,
         "Stored reminder size boundary" to ::testStoredReminderSizeBoundary,
         "Unicode escape round trip" to ::testUnicodeEscapeRoundTrip,
+        "Restored transition observation" to ::testRestoredTransitionObservation,
         "Monitoring restore triggers" to ::testMonitoringRestoreTriggers,
         "Interrupted force restore recovery" to ::testInterruptedForceRestoreRecovery,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,

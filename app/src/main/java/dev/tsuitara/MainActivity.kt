@@ -469,7 +469,16 @@ class MainActivity : Activity() {
                         latitude = lat,
                         longitude = lon,
                         radiusMeters = radius,
-                        trigger = trigger
+                        trigger = trigger,
+                        lastObservedInside = if (
+                            existing.latitude == lat &&
+                            existing.longitude == lon &&
+                            existing.radiusMeters == radius
+                        ) {
+                            existing.lastObservedInside
+                        } else {
+                            null
+                        }
                     )
                 }
                 store.upsert(saved)

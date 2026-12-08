@@ -23,6 +23,11 @@ object TransitionThrottle {
     }
 }
 
+object TransitionObservation {
+    fun isRepeatedState(lastObservedInside: Boolean?, entering: Boolean): Boolean =
+        lastObservedInside == entering
+}
+
 data class TransitionNotificationMark(
     val elapsedRealtimeMs: Long,
     val bootCount: Int

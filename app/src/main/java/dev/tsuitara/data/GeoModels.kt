@@ -39,7 +39,8 @@ data class PlaceReminder(
     val paused: Boolean,
     val memos: List<MemoItem>,
     val createdAtEpochMs: Long,
-    val updatedAtEpochMs: Long
+    val updatedAtEpochMs: Long,
+    val lastObservedInside: Boolean? = null
 ) {
     fun normalized(): PlaceReminder = copy(
         name = normalizedName(name),
