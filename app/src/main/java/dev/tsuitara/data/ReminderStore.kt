@@ -44,7 +44,7 @@ class ReminderStore(context: Context) {
     fun setPaused(id: String, paused: Boolean) {
         val now = System.currentTimeMillis()
         replaceAll(load().map {
-            if (it.id == id) it.copy(paused = paused, updatedAtEpochMs = now) else it
+            if (it.id == id) it.withPaused(paused, now) else it
         })
     }
 
