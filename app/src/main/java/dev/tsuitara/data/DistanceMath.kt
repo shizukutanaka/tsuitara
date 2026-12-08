@@ -19,7 +19,7 @@ object DistanceMath {
         val dLon = Math.toRadians(lon2 - lon1)
         val a = sin(dLat / 2).pow(2) +
             cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
-        return 2 * EARTH_RADIUS_METERS * asin(sqrt(a))
+        return 2 * EARTH_RADIUS_METERS * asin(sqrt(a.coerceIn(0.0, 1.0)))
     }
 
     fun validLatitude(value: Double): Boolean = value in -90.0..90.0

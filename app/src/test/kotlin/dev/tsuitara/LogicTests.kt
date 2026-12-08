@@ -574,6 +574,23 @@ private fun testDistanceAndNormalization() {
     check(normalized.name == "x", "name is trimmed")
 }
 
+private fun testExtremeCoordinateDistance() {
+    val datelineDistance = DistanceMath.haversineMeters(0.0, 179.999, 0.0, -179.999)
+    checkClose(222.3898532929275, datelineDistance, 0.001, "antimeridian uses the shorter longitudinal crossing")
+    val poleLongitudeFlip = DistanceMath.haversineMeters(90.0, 0.0, 90.0, 180.0)
+    check(poleLongitudeFlip >= 0.0 && poleLongitudeFlip < 0.000001, "longitude at the north pole does not create a material distance")
+    val southPoleLongitudeFlip = DistanceMath.haversineMeters(-90.0, 0.0, -90.0, 180.0)
+    check(southPoleLongitudeFlip >= 0.0 && southPoleLongitudeFlip < 0.000001, "longitude at the south pole does not create a material distance")
+    val nearAntipodalDistance = DistanceMath.haversineMeters(
+        -59.7028526985839,
+        -129.9135258946464,
+        59.70285269953127,
+        50.08647410492546
+    )
+    check(nearAntipodalDistance.isFinite(), "near-antipodal coordinates do not overflow the haversine domain")
+    checkClose(20015086.796, nearAntipodalDistance, 1.0, "near-antipodal distance stays near half the earth circumference")
+}
+
 fun main() {
     val tests = listOf(
         "MiniJson" to ::testMiniJson,
@@ -597,7 +614,8 @@ fun main() {
         "Proximity pending intent flags" to ::testProximityPendingIntentFlags,
         "Transition throttle" to ::testTransitionThrottle,
         "Name length round trip" to ::testNameLengthRoundTrip,
-        "DistanceMath and normalization" to ::testDistanceAndNormalization
+        "DistanceMath and normalization" to ::testDistanceAndNormalization,
+        "Extreme coordinate distance" to ::testExtremeCoordinateDistance
     )
     var passed = 0
     tests.forEach { (name, test) ->
