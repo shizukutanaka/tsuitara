@@ -1,30 +1,66 @@
 package dev.tsuitara.geo
 
 import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
 
 class TransitionNotificationState(context: Context) {
+    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
+    private val bootCount: () -> Int = {
+        Settings.Global.getInt(
+            context.contentResolver,
+            Settings.Global.BOOT_COUNT,
+            -1
+        )
+    }
+    private val limiter = TransitionNotificationLimiter(
+        PreferenceTransitionNotificationMarkStore(context, elapsedRealtimeMs, bootCount),
+        elapsedRealtimeMs,
+        bootCount
+    )
+
+    fun allows(placeId: String, entering: Boolean): Boolean = limiter.allows(placeId, entering)
+
+    fun markNotified(placeId: String, entering: Boolean) = limiter.markNotified(placeId, entering)
+}
+
+private class PreferenceTransitionNotificationMarkStore(
+    context: Context,
+    private val elapsedRealtimeMs: () -> Long,
+    private val bootCount: () -> Int
+) : TransitionNotificationMarkStore {
     private val prefs = context.getSharedPreferences("transition-notification-state", Context.MODE_PRIVATE)
 
-    fun lastNotifiedAtMs(placeId: String, entering: Boolean): Long? {
-        pruneExpired(System.currentTimeMillis())
-        return prefs.getLong(TransitionThrottle.key(placeId, entering), -1L).takeIf { it >= 0L }
-    }
-
-    fun markNotified(placeId: String, entering: Boolean, nowMs: Long) {
-        pruneExpired(nowMs)
-        prefs.edit()
-            .putLong(TransitionThrottle.key(placeId, entering), nowMs)
-            .apply()
-    }
-
-    private fun pruneExpired(nowMs: Long) {
-        val staleKeys = prefs.all.mapNotNull { (key, value) ->
-            val timestamp = value as? Long
-            if (timestamp == null || TransitionThrottle.allows(timestamp, nowMs)) key else null
+    init {
+        val validMarks = read()
+        if (validMarks.size != prefs.all.size) {
+            val nowWallClockMs = System.currentTimeMillis()
+            val nowElapsedRealtimeMs = elapsedRealtimeMs()
+            val currentBootCount = bootCount()
+            val migratedMarks = validMarks + prefs.all.mapNotNull { (key, value) ->
+                (value as? Long)?.let { lastNotifiedAtWallClockMs ->
+                    TransitionThrottle.migrateLegacyWallClockMark(
+                        lastNotifiedAtWallClockMs,
+                        nowWallClockMs,
+                        nowElapsedRealtimeMs,
+                        currentBootCount
+                    )?.let { key to it }
+                }
+            }.toMap()
+            write(migratedMarks)
         }
-        if (staleKeys.isEmpty()) return
-        val editor = prefs.edit()
-        staleKeys.forEach { editor.remove(it) }
+    }
+
+    override fun read(): Map<String, TransitionNotificationMark> =
+        prefs.all.mapNotNull { (key, value) ->
+            TransitionNotificationMarkCodec.decode(value as? String)?.let { key to it }
+        }.toMap()
+
+    override fun write(marks: Map<String, TransitionNotificationMark>) {
+        val editor = prefs.edit().clear()
+        marks.forEach { (key, mark) ->
+            editor.putString(key, TransitionNotificationMarkCodec.encode(mark))
+        }
         editor.apply()
     }
 }

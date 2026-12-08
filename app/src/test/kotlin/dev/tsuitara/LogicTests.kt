@@ -15,6 +15,10 @@ import dev.tsuitara.geo.ProximityPendingIntentFlags
 import dev.tsuitara.geo.ProximityRegistrationPort
 import dev.tsuitara.geo.RegisteredSignatureCodec
 import dev.tsuitara.geo.RegisteredSignaturePort
+import dev.tsuitara.geo.TransitionNotificationLimiter
+import dev.tsuitara.geo.TransitionNotificationMark
+import dev.tsuitara.geo.TransitionNotificationMarkCodec
+import dev.tsuitara.geo.TransitionNotificationMarkStore
 import dev.tsuitara.geo.TransitionThrottle
 import java.io.ByteArrayInputStream
 import java.math.BigDecimal
@@ -547,6 +551,94 @@ private fun testTransitionThrottle() {
     check(dispatch(TransitionThrottle.SUPPRESSION_WINDOW_MS + 10_000L, entering = false), "exit notification recovers after the suppression window")
 }
 
+private fun testBootScopedMonotonicTransitionThrottle() {
+    var monotonicNowMs = 1_000_000L
+    var bootCount = 7
+    val store = object : TransitionNotificationMarkStore {
+        var marks = emptyMap<String, TransitionNotificationMark>()
+
+        override fun read(): Map<String, TransitionNotificationMark> = marks
+
+        override fun write(marks: Map<String, TransitionNotificationMark>) {
+            this.marks = marks
+        }
+    }
+    val limiter = TransitionNotificationLimiter(store, { monotonicNowMs }, { bootCount })
+
+    check(limiter.allows("place-1", entering = true), "first monotonic transition notification is allowed")
+    limiter.markNotified("place-1", entering = true)
+    val markedAtMs = monotonicNowMs
+    val wallClockAtMarkMs = 1_700_000_000_000L
+    var wallClockAdjustmentMs = 0L
+    fun wallClockNowMs(): Long = wallClockAtMarkMs + (monotonicNowMs - markedAtMs) + wallClockAdjustmentMs
+
+    monotonicNowMs = markedAtMs + 60_000L
+    wallClockAdjustmentMs = 3_600_000L
+    check(
+        wallClockNowMs() - wallClockAtMarkMs >= TransitionThrottle.SUPPRESSION_WINDOW_MS,
+        "probe wall clock forward jump crosses the suppression window"
+    )
+    check(!limiter.allows("place-1", entering = true), "forward wall-clock jump does not shorten monotonic suppression")
+
+    wallClockAdjustmentMs = -3_600_000L
+    monotonicNowMs = markedAtMs + TransitionThrottle.SUPPRESSION_WINDOW_MS
+    check(
+        wallClockNowMs() - wallClockAtMarkMs < 0L,
+        "probe wall clock backward jump moves the wall reading backwards"
+    )
+    check(limiter.allows("place-1", entering = true), "backward wall-clock jump does not extend monotonic suppression")
+
+    limiter.markNotified("place-1", entering = true)
+    monotonicNowMs += 10_000L
+    check(!limiter.allows("place-1", entering = true), "same-boot monotonic suppression still applies")
+    bootCount = 8
+    monotonicNowMs = 20_000L
+    check(limiter.allows("place-1", entering = true), "a mark from the previous boot does not suppress notifications")
+    check(store.read().isEmpty(), "a mark from the previous boot is pruned")
+
+    val mark = TransitionNotificationMark(123_456L, bootCount)
+    check(
+        TransitionNotificationMarkCodec.decode(TransitionNotificationMarkCodec.encode(mark)) == mark,
+        "transition notification mark round trip"
+    )
+    check(TransitionNotificationMarkCodec.decode("not-a-mark") == null, "malformed transition notification mark is rejected")
+
+    val migrated = TransitionThrottle.migrateLegacyWallClockMark(
+        lastNotifiedAtWallClockMs = 1_700_000_000_000L,
+        nowWallClockMs = 1_700_000_060_000L,
+        nowElapsedRealtimeMs = 120_000L,
+        bootCount = bootCount
+    )
+    check(migrated == TransitionNotificationMark(60_000L, bootCount), "in-window legacy wall-clock mark migrates onto the monotonic clock")
+    check(
+        TransitionThrottle.migrateLegacyWallClockMark(
+            lastNotifiedAtWallClockMs = 1_700_000_000_000L,
+            nowWallClockMs = 1_700_000_000_000L + TransitionThrottle.SUPPRESSION_WINDOW_MS,
+            nowElapsedRealtimeMs = 120_000L,
+            bootCount = bootCount
+        ) == null,
+        "expired legacy wall-clock mark is not migrated"
+    )
+    check(
+        TransitionThrottle.migrateLegacyWallClockMark(
+            lastNotifiedAtWallClockMs = 1_700_000_060_000L,
+            nowWallClockMs = 1_700_000_000_000L,
+            nowElapsedRealtimeMs = 120_000L,
+            bootCount = bootCount
+        ) == null,
+        "future legacy wall-clock mark is not migrated"
+    )
+    check(
+        TransitionThrottle.migrateLegacyWallClockMark(
+            lastNotifiedAtWallClockMs = 1_700_000_000_000L,
+            nowWallClockMs = 1_700_000_060_000L,
+            nowElapsedRealtimeMs = 30_000L,
+            bootCount = bootCount
+        ) == null,
+        "legacy wall-clock mark spanning a reboot is not migrated"
+    )
+}
+
 private fun testNameLengthRoundTrip() {
     val maxNameChars = PlaceReminder.MAX_NAME_CHARS
     val backupBreakingName = "a".repeat(ReminderCodec.MAX_BACKUP_BYTES)
@@ -613,6 +705,7 @@ fun main() {
         "Notification keys" to ::testNotificationKeys,
         "Proximity pending intent flags" to ::testProximityPendingIntentFlags,
         "Transition throttle" to ::testTransitionThrottle,
+        "Boot-scoped monotonic transition throttle" to ::testBootScopedMonotonicTransitionThrottle,
         "Name length round trip" to ::testNameLengthRoundTrip,
         "DistanceMath and normalization" to ::testDistanceAndNormalization,
         "Extreme coordinate distance" to ::testExtremeCoordinateDistance
