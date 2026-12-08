@@ -602,6 +602,41 @@ private fun testBootScopedMonotonicTransitionThrottle() {
         "transition notification mark round trip"
     )
     check(TransitionNotificationMarkCodec.decode("not-a-mark") == null, "malformed transition notification mark is rejected")
+
+    val migrated = TransitionThrottle.migrateLegacyWallClockMark(
+        lastNotifiedAtWallClockMs = 1_700_000_000_000L,
+        nowWallClockMs = 1_700_000_060_000L,
+        nowElapsedRealtimeMs = 120_000L,
+        bootCount = bootCount
+    )
+    check(migrated == TransitionNotificationMark(60_000L, bootCount), "in-window legacy wall-clock mark migrates onto the monotonic clock")
+    check(
+        TransitionThrottle.migrateLegacyWallClockMark(
+            lastNotifiedAtWallClockMs = 1_700_000_000_000L,
+            nowWallClockMs = 1_700_000_000_000L + TransitionThrottle.SUPPRESSION_WINDOW_MS,
+            nowElapsedRealtimeMs = 120_000L,
+            bootCount = bootCount
+        ) == null,
+        "expired legacy wall-clock mark is not migrated"
+    )
+    check(
+        TransitionThrottle.migrateLegacyWallClockMark(
+            lastNotifiedAtWallClockMs = 1_700_000_060_000L,
+            nowWallClockMs = 1_700_000_000_000L,
+            nowElapsedRealtimeMs = 120_000L,
+            bootCount = bootCount
+        ) == null,
+        "future legacy wall-clock mark is not migrated"
+    )
+    check(
+        TransitionThrottle.migrateLegacyWallClockMark(
+            lastNotifiedAtWallClockMs = 1_700_000_000_000L,
+            nowWallClockMs = 1_700_000_060_000L,
+            nowElapsedRealtimeMs = 30_000L,
+            bootCount = bootCount
+        ) == null,
+        "legacy wall-clock mark spanning a reboot is not migrated"
+    )
 }
 
 private fun testNameLengthRoundTrip() {

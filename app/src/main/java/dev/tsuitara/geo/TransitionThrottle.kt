@@ -10,6 +10,17 @@ object TransitionThrottle {
 
     fun key(placeId: String, entering: Boolean): String =
         (if (entering) "enter" else "exit") + ":" + placeId
+
+    fun migrateLegacyWallClockMark(
+        lastNotifiedAtWallClockMs: Long,
+        nowWallClockMs: Long,
+        nowElapsedRealtimeMs: Long,
+        bootCount: Int
+    ): TransitionNotificationMark? {
+        val ageMs = nowWallClockMs - lastNotifiedAtWallClockMs
+        if (ageMs < 0L || ageMs >= SUPPRESSION_WINDOW_MS || ageMs > nowElapsedRealtimeMs) return null
+        return TransitionNotificationMark(nowElapsedRealtimeMs - ageMs, bootCount)
+    }
 }
 
 data class TransitionNotificationMark(

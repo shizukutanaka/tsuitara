@@ -5,16 +5,18 @@ import android.os.SystemClock
 import android.provider.Settings
 
 class TransitionNotificationState(context: Context) {
+    private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
+    private val bootCount: () -> Int = {
+        Settings.Global.getInt(
+            context.contentResolver,
+            Settings.Global.BOOT_COUNT,
+            -1
+        )
+    }
     private val limiter = TransitionNotificationLimiter(
-        PreferenceTransitionNotificationMarkStore(context),
-        { SystemClock.elapsedRealtime() },
-        {
-            Settings.Global.getInt(
-                context.contentResolver,
-                Settings.Global.BOOT_COUNT,
-                -1
-            )
-        }
+        PreferenceTransitionNotificationMarkStore(context, elapsedRealtimeMs, bootCount),
+        elapsedRealtimeMs,
+        bootCount
     )
 
     fun allows(placeId: String, entering: Boolean): Boolean = limiter.allows(placeId, entering)
@@ -22,12 +24,31 @@ class TransitionNotificationState(context: Context) {
     fun markNotified(placeId: String, entering: Boolean) = limiter.markNotified(placeId, entering)
 }
 
-private class PreferenceTransitionNotificationMarkStore(context: Context) : TransitionNotificationMarkStore {
+private class PreferenceTransitionNotificationMarkStore(
+    context: Context,
+    private val elapsedRealtimeMs: () -> Long,
+    private val bootCount: () -> Int
+) : TransitionNotificationMarkStore {
     private val prefs = context.getSharedPreferences("transition-notification-state", Context.MODE_PRIVATE)
 
     init {
         val validMarks = read()
-        if (validMarks.size != prefs.all.size) write(validMarks)
+        if (validMarks.size != prefs.all.size) {
+            val nowWallClockMs = System.currentTimeMillis()
+            val nowElapsedRealtimeMs = elapsedRealtimeMs()
+            val currentBootCount = bootCount()
+            val migratedMarks = validMarks + prefs.all.mapNotNull { (key, value) ->
+                (value as? Long)?.let { lastNotifiedAtWallClockMs ->
+                    TransitionThrottle.migrateLegacyWallClockMark(
+                        lastNotifiedAtWallClockMs,
+                        nowWallClockMs,
+                        nowElapsedRealtimeMs,
+                        currentBootCount
+                    )?.let { key to it }
+                }
+            }.toMap()
+            write(migratedMarks)
+        }
     }
 
     override fun read(): Map<String, TransitionNotificationMark> =
