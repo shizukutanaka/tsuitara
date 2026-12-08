@@ -43,8 +43,14 @@ object ReminderCodec {
         return MiniJson.stringify(root)
     }
 
-    fun importJson(input: String, nowEpochMs: Long = System.currentTimeMillis()): ImportOutcome {
-        if (input.length > MAX_BACKUP_BYTES) {
+    fun importJson(input: String, nowEpochMs: Long = System.currentTimeMillis()): ImportOutcome =
+        importJson(input, nowEpochMs, enforceBackupSizeLimit = true)
+
+    fun importStoredJson(input: String, nowEpochMs: Long = System.currentTimeMillis()): ImportOutcome =
+        importJson(input, nowEpochMs, enforceBackupSizeLimit = false)
+
+    private fun importJson(input: String, nowEpochMs: Long, enforceBackupSizeLimit: Boolean): ImportOutcome {
+        if (enforceBackupSizeLimit && input.length > MAX_BACKUP_BYTES) {
             return ImportOutcome(emptyList(), listOf("backup exceeds maximum size"))
         }
         val root = try {

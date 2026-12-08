@@ -12,7 +12,7 @@ class ReminderStore(context: Context) {
     fun load(): List<PlaceReminder> {
         if (!file.exists()) return emptyList()
         return try {
-            ReminderCodec.importJson(file.readText(Charsets.UTF_8)).places
+            ReminderCodec.importStoredJson(file.readText(Charsets.UTF_8)).places
         } catch (_: Exception) {
             emptyList()
         }
