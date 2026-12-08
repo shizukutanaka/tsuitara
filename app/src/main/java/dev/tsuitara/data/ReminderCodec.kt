@@ -134,7 +134,7 @@ object ReminderCodec {
             longitude = map.double("longitude") ?: throw IllegalArgumentException("missing longitude"),
             radiusMeters = (map.double("radiusMeters") ?: PlaceReminder.DEFAULT_RADIUS_METERS.toDouble()).toFloat(),
             trigger = trigger,
-            paused = map.boolean("paused") ?: false,
+            paused = map.boolean("paused") ?: throw IllegalArgumentException("missing or invalid paused"),
             memos = memos,
             createdAtEpochMs = map.long("createdAtEpochMs") ?: now,
             updatedAtEpochMs = map.long("updatedAtEpochMs") ?: now

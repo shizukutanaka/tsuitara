@@ -83,8 +83,33 @@ private fun testCodecRoundTrip() {
     check(first.memos.single().text == "牛乳を買う", "memo round trip")
 }
 
+private fun testReminderFlagRoundTrip() {
+    TriggerKind.entries.forEach { trigger ->
+        listOf(false, true).forEach { paused ->
+            val source = samplePlace(trigger = trigger, paused = paused)
+            val outcome = ReminderCodec.importJson(ReminderCodec.exportJson(listOf(source), 2000L), 3000L)
+            val restored = outcome.places.singleOrNull()
+            check(outcome.errors.isEmpty(), "flag round trip should not produce errors: ${outcome.errors}")
+            check(restored?.trigger == trigger, "trigger flag round trip: $trigger")
+            check(restored?.paused == paused, "paused flag round trip: $paused")
+        }
+    }
+
+    listOf(
+        "missing" to "",
+        "string" to """"paused":"true",""",
+        "number" to """"paused":1,""",
+        "null" to """"paused":null,"""
+    ).forEach { (label, pausedFragment) ->
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"p","name":"probe","latitude":35,"longitude":139,"trigger":"arrive",$pausedFragment"memos":[]}]}"""
+        val outcome = ReminderCodec.importJson(json, 10L)
+        check(outcome.places.isEmpty(), "paused flag must not silently default to enabled when $label")
+        check(outcome.errors.any { it.contains("paused") }, "invalid paused flag is reported when $label")
+    }
+}
+
 private fun testCodecValidationAndMerge() {
-    val invalid = """{"format":"tsuitara-reminders","version":1,"places":[{"name":"bad","latitude":200,"longitude":10,"trigger":"arrive"},{"id":"ok","name":"ok","latitude":10,"longitude":20,"trigger":"leave","memos":[]}]}"""
+    val invalid = """{"format":"tsuitara-reminders","version":1,"places":[{"name":"bad","latitude":200,"longitude":10,"trigger":"arrive","paused":false},{"id":"ok","name":"ok","latitude":10,"longitude":20,"trigger":"leave","paused":false,"memos":[]}]}"""
     val outcome = ReminderCodec.importJson(invalid, 10L)
     check(outcome.places.size == 1, "valid place survives invalid sibling")
     check(outcome.errors.isNotEmpty(), "invalid place is reported")
@@ -123,7 +148,7 @@ private fun testImportBounds() {
         append("""{"format":"tsuitara-reminders","version":1,"places":[""")
         repeat(ReminderCodec.MAX_PLACES + 1) { index ->
             if (index > 0) append(',')
-            append("""{"name":"x","latitude":10,"longitude":20,"trigger":"arrive"}""")
+            append("""{"name":"x","latitude":10,"longitude":20,"trigger":"arrive","paused":false}""")
         }
         append("]}")
     }
@@ -132,7 +157,7 @@ private fun testImportBounds() {
     check(manyPlacesOutcome.errors.any { it.contains("too many places") }, "excess places are reported")
 
     val manyMemos = buildString {
-        append("""{"format":"tsuitara-reminders","version":1,"places":[{"name":"x","latitude":10,"longitude":20,"trigger":"arrive","memos":[""")
+        append("""{"format":"tsuitara-reminders","version":1,"places":[{"name":"x","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"memos":[""")
         repeat(ReminderCodec.MAX_MEMOS_PER_PLACE + 1) { index ->
             if (index > 0) append(',')
             append("""{"text":"m"}""")
@@ -215,7 +240,7 @@ private fun testPlanner() {
 
 private fun testNonFiniteRadiusValidation() {
     listOf("1e309", "-1e309", "1e39", "-1e39").forEach { radius ->
-        val json = """{"format":"tsuitara-reminders","version":1,"places":[{"name":"probe","latitude":10,"longitude":20,"radiusMeters":$radius,"trigger":"arrive"}]}"""
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[{"name":"probe","latitude":10,"longitude":20,"radiusMeters":$radius,"trigger":"arrive","paused":false}]}"""
         val outcome = ReminderCodec.importJson(json, 10L)
         check(outcome.places.isEmpty(), "non-finite radius must not be imported as a clamped finite radius: $radius")
         check(outcome.errors.isNotEmpty(), "non-finite radius import is reported: $radius")
@@ -266,6 +291,7 @@ fun main() {
     val tests = listOf(
         "MiniJson" to ::testMiniJson,
         "ReminderCodec round trip" to ::testCodecRoundTrip,
+        "Reminder flag round trip" to ::testReminderFlagRoundTrip,
         "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
         "Import bounds" to ::testImportBounds,
         "Memo limit round trip" to ::testMemoLimitRoundTrip,
