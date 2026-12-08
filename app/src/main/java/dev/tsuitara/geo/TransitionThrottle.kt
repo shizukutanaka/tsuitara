@@ -11,3 +11,60 @@ object TransitionThrottle {
     fun key(placeId: String, entering: Boolean): String =
         (if (entering) "enter" else "exit") + ":" + placeId
 }
+
+data class TransitionNotificationMark(
+    val elapsedRealtimeMs: Long,
+    val bootCount: Int
+)
+
+object TransitionNotificationMarkCodec {
+    fun encode(mark: TransitionNotificationMark): String =
+        mark.bootCount.toString() + ":" + mark.elapsedRealtimeMs.toString()
+
+    fun decode(value: String?): TransitionNotificationMark? {
+        if (value == null) return null
+        val separator = value.indexOf(':')
+        if (separator <= 0 || separator != value.lastIndexOf(':') || separator == value.lastIndex) return null
+        val bootCount = value.substring(0, separator).toIntOrNull() ?: return null
+        val elapsedRealtimeMs = value.substring(separator + 1).toLongOrNull() ?: return null
+        if (elapsedRealtimeMs < 0L) return null
+        return TransitionNotificationMark(elapsedRealtimeMs, bootCount)
+    }
+}
+
+interface TransitionNotificationMarkStore {
+    fun read(): Map<String, TransitionNotificationMark>
+    fun write(marks: Map<String, TransitionNotificationMark>)
+}
+
+class TransitionNotificationLimiter(
+    private val store: TransitionNotificationMarkStore,
+    private val elapsedRealtimeMs: () -> Long,
+    private val bootCount: () -> Int
+) {
+    fun allows(placeId: String, entering: Boolean): Boolean {
+        val nowMs = elapsedRealtimeMs()
+        val active = pruneExpired(nowMs)
+        return TransitionThrottle.allows(active[TransitionThrottle.key(placeId, entering)]?.elapsedRealtimeMs, nowMs)
+    }
+
+    fun markNotified(placeId: String, entering: Boolean) {
+        val nowMs = elapsedRealtimeMs()
+        val active = pruneExpired(nowMs)
+        store.write(
+            active + (TransitionThrottle.key(placeId, entering) to TransitionNotificationMark(nowMs, bootCount()))
+        )
+    }
+
+    private fun pruneExpired(nowMs: Long): Map<String, TransitionNotificationMark> {
+        val currentBootCount = bootCount()
+        val stored = store.read()
+        val active = stored.filterValues { mark ->
+            mark.bootCount == currentBootCount &&
+                mark.elapsedRealtimeMs <= nowMs &&
+                !TransitionThrottle.allows(mark.elapsedRealtimeMs, nowMs)
+        }
+        if (active.size != stored.size) store.write(active)
+        return active
+    }
+}

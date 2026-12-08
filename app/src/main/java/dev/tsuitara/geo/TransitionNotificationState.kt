@@ -1,30 +1,45 @@
 package dev.tsuitara.geo
 
 import android.content.Context
+import android.os.SystemClock
+import android.provider.Settings
 
 class TransitionNotificationState(context: Context) {
+    private val limiter = TransitionNotificationLimiter(
+        PreferenceTransitionNotificationMarkStore(context),
+        { SystemClock.elapsedRealtime() },
+        {
+            Settings.Global.getInt(
+                context.contentResolver,
+                Settings.Global.BOOT_COUNT,
+                -1
+            )
+        }
+    )
+
+    fun allows(placeId: String, entering: Boolean): Boolean = limiter.allows(placeId, entering)
+
+    fun markNotified(placeId: String, entering: Boolean) = limiter.markNotified(placeId, entering)
+}
+
+private class PreferenceTransitionNotificationMarkStore(context: Context) : TransitionNotificationMarkStore {
     private val prefs = context.getSharedPreferences("transition-notification-state", Context.MODE_PRIVATE)
 
-    fun lastNotifiedAtMs(placeId: String, entering: Boolean): Long? {
-        pruneExpired(System.currentTimeMillis())
-        return prefs.getLong(TransitionThrottle.key(placeId, entering), -1L).takeIf { it >= 0L }
+    init {
+        val validMarks = read()
+        if (validMarks.size != prefs.all.size) write(validMarks)
     }
 
-    fun markNotified(placeId: String, entering: Boolean, nowMs: Long) {
-        pruneExpired(nowMs)
-        prefs.edit()
-            .putLong(TransitionThrottle.key(placeId, entering), nowMs)
-            .apply()
-    }
+    override fun read(): Map<String, TransitionNotificationMark> =
+        prefs.all.mapNotNull { (key, value) ->
+            TransitionNotificationMarkCodec.decode(value as? String)?.let { key to it }
+        }.toMap()
 
-    private fun pruneExpired(nowMs: Long) {
-        val staleKeys = prefs.all.mapNotNull { (key, value) ->
-            val timestamp = value as? Long
-            if (timestamp == null || TransitionThrottle.allows(timestamp, nowMs)) key else null
+    override fun write(marks: Map<String, TransitionNotificationMark>) {
+        val editor = prefs.edit().clear()
+        marks.forEach { (key, mark) ->
+            editor.putString(key, TransitionNotificationMarkCodec.encode(mark))
         }
-        if (staleKeys.isEmpty()) return
-        val editor = prefs.edit()
-        staleKeys.forEach { editor.remove(it) }
         editor.apply()
     }
 }
