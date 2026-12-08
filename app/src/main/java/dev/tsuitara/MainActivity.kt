@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.provider.Settings
 import android.os.Handler
 import android.os.Looper
+import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
@@ -393,6 +394,7 @@ class MainActivity : Activity() {
         }
         val nameInput = EditText(this).apply {
             hint = getString(R.string.place_name)
+            filters = arrayOf(InputFilter.LengthFilter(PlaceReminder.MAX_NAME_CHARS))
             setText(existing?.name ?: getString(R.string.created_default_name, places.size + 1))
             inputType = InputType.TYPE_CLASS_TEXT
         }
