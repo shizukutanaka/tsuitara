@@ -96,12 +96,24 @@ object ReminderCodec {
         val merged = LinkedHashMap<String, PlaceReminder>()
         existing.forEach { merged[it.id] = it }
         imported.forEach { importedPlace ->
-            val candidate = if (merged.containsKey(importedPlace.id)) {
-                importedPlace.copy(id = UUID.randomUUID().toString())
+            val existingPlace = merged[importedPlace.id]
+            val candidate = if (existingPlace != null) {
+                importedPlace.copy(
+                    id = UUID.randomUUID().toString(),
+                    lastObservedInside = observedStateForCopy(existingPlace, importedPlace)
+                )
             } else importedPlace
             merged[candidate.id] = candidate
         }
         return merged.values.toList()
+    }
+
+    private fun observedStateForCopy(existing: PlaceReminder, imported: PlaceReminder): Boolean? {
+        if (imported.lastObservedInside != null) return imported.lastObservedInside
+        val sameShape = existing.latitude == imported.latitude &&
+            existing.longitude == imported.longitude &&
+            existing.radiusMeters == imported.radiusMeters
+        return if (sameShape) existing.lastObservedInside else null
     }
 
     private fun placeToJson(place: PlaceReminder): Map<String, Any?> {
