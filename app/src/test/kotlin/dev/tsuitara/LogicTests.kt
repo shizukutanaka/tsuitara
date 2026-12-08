@@ -204,6 +204,33 @@ private fun testMemoWhitespaceRoundTrip() {
     check(restored.memos.map { it.text } == stored.memos.map { it.text }, "memo edge whitespace round trip")
 }
 
+private fun testMemoLengthRoundTrip() {
+    val maxMemoChars = MemoItem.MAX_MEMO_CHARS
+    val backupBreakingMemo = "a".repeat(ReminderCodec.MAX_BACKUP_BYTES)
+    val stored = samplePlace().copy(
+        memos = listOf(MemoItem("memo-long", backupBreakingMemo, 901L))
+    ).normalized()
+    check(stored.memos.single().text.length == maxMemoChars, "extremely long memo text is capped before storage")
+    val encoded = ReminderCodec.exportJson(listOf(stored), 2000L)
+    val outcome = ReminderCodec.importJson(encoded, 3000L)
+    check(outcome.errors.isEmpty(), "a memo saved at the text limit should re-import: ${outcome.errors}")
+    check(outcome.places.single().memos.single().text == stored.memos.single().text, "capped memo text round trip")
+
+    val saturated = samplePlace().copy(
+        memos = (1..ReminderCodec.MAX_MEMOS_PER_PLACE).map { MemoItem("memo-$it", backupBreakingMemo, 900L + it) }
+    ).normalized()
+    val saturatedOutcome = ReminderCodec.importJson(ReminderCodec.exportJson(listOf(saturated), 2000L), 3000L)
+    check(saturatedOutcome.errors.isEmpty(), "a place saturated at the memo count and text limits should re-import: ${saturatedOutcome.errors}")
+    check(saturatedOutcome.places.single().memos.size == ReminderCodec.MAX_MEMOS_PER_PLACE, "memo count survives at the memo text limit")
+    check(saturatedOutcome.places.single().memos.all { it.text.length == maxMemoChars }, "every capped memo survives at the memo text limit")
+
+    val pairBoundaryMemo = "a".repeat(maxMemoChars - 1) + "😀"
+    val truncated = samplePlace().copy(
+        memos = listOf(MemoItem("memo-pair", pairBoundaryMemo, 902L))
+    ).normalized().memos.single().text
+    check(truncated == "a".repeat(maxMemoChars - 1), "memo length cap does not leave a split surrogate pair")
+}
+
 private fun testUnicodeEscapeRoundTrip() {
     val memoTexts = listOf(
         "valid 😀 pair",
@@ -458,6 +485,7 @@ fun main() {
         "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
         "Import bounds" to ::testImportBounds,
         "Memo limit round trip" to ::testMemoLimitRoundTrip,
+        "Memo length round trip" to ::testMemoLengthRoundTrip,
         "Memo whitespace round trip" to ::testMemoWhitespaceRoundTrip,
         "Unicode escape round trip" to ::testUnicodeEscapeRoundTrip,
         "Monitoring restore triggers" to ::testMonitoringRestoreTriggers,

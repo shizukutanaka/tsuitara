@@ -17,7 +17,17 @@ data class MemoItem(
     val id: String,
     val text: String,
     val createdAtEpochMs: Long
-)
+) {
+    companion object {
+        const val MAX_MEMO_CHARS = 1024
+
+        fun normalizedText(text: String): String {
+            if (text.length <= MAX_MEMO_CHARS) return text
+            val capped = text.substring(0, MAX_MEMO_CHARS)
+            return if (capped.last() in '\uD800'..'\uDBFF') capped.dropLast(1) else capped
+        }
+    }
+}
 
 data class PlaceReminder(
     val id: String,
@@ -38,7 +48,10 @@ data class PlaceReminder(
         } else {
             radiusMeters
         },
-        memos = memos.filter { it.text.isNotBlank() }.take(ReminderCodec.MAX_MEMOS_PER_PLACE)
+        memos = memos
+            .filter { it.text.isNotBlank() }
+            .take(ReminderCodec.MAX_MEMOS_PER_PLACE)
+            .map { it.copy(text = MemoItem.normalizedText(it.text)) }
     )
 
     fun isValid(): Boolean =
