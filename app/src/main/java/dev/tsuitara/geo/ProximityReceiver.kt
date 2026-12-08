@@ -15,6 +15,8 @@ class ProximityReceiver : BroadcastReceiver() {
         val entering = intent.getBooleanExtra(LocationManager.KEY_PROXIMITY_ENTERING, true)
         val store = ReminderStore(context)
         val place = store.load().firstOrNull { it.id == placeId } ?: return
+        if (TransitionObservation.isRepeatedState(place.lastObservedInside, entering)) return
+        store.updateObservedInside(place.id, entering)
         if (place.paused || !GeofencePlanner.shouldNotify(place.trigger, entering)) return
         val transitionState = TransitionNotificationState(context)
         if (!transitionState.allows(place.id, entering)) return

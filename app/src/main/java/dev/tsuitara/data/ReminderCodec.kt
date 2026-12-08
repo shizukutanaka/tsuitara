@@ -104,24 +104,28 @@ object ReminderCodec {
         return merged.values.toList()
     }
 
-    private fun placeToJson(place: PlaceReminder): Map<String, Any?> = linkedMapOf(
-        "id" to place.id,
-        "name" to place.name,
-        "latitude" to place.latitude,
-        "longitude" to place.longitude,
-        "radiusMeters" to place.radiusMeters.toDouble(),
-        "trigger" to place.trigger.wireName,
-        "paused" to place.paused,
-        "createdAtEpochMs" to place.createdAtEpochMs,
-        "updatedAtEpochMs" to place.updatedAtEpochMs,
-        "memos" to place.memos.map { memo ->
-            linkedMapOf<String, Any?>(
-                "id" to memo.id,
-                "text" to memo.text,
-                "createdAtEpochMs" to memo.createdAtEpochMs
-            )
-        }
-    )
+    private fun placeToJson(place: PlaceReminder): Map<String, Any?> {
+        val json = linkedMapOf<String, Any?>(
+            "id" to place.id,
+            "name" to place.name,
+            "latitude" to place.latitude,
+            "longitude" to place.longitude,
+            "radiusMeters" to place.radiusMeters.toDouble(),
+            "trigger" to place.trigger.wireName,
+            "paused" to place.paused,
+            "createdAtEpochMs" to place.createdAtEpochMs,
+            "updatedAtEpochMs" to place.updatedAtEpochMs,
+            "memos" to place.memos.map { memo ->
+                linkedMapOf<String, Any?>(
+                    "id" to memo.id,
+                    "text" to memo.text,
+                    "createdAtEpochMs" to memo.createdAtEpochMs
+                )
+            }
+        )
+        place.lastObservedInside?.let { json["lastObservedInside"] = it }
+        return json
+    }
 
     private fun placeFromJson(map: Map<*, *>, index: Int, now: Long): PlaceReminder {
         val trigger = TriggerKind.fromWire(map.string("trigger"))
@@ -144,6 +148,11 @@ object ReminderCodec {
         if (!coordinateInRange(map["longitude"], MIN_LONGITUDE, MAX_LONGITUDE)) {
             throw IllegalArgumentException("longitude out of range")
         }
+        val lastObservedInside = if (map.containsKey("lastObservedInside")) {
+            map.boolean("lastObservedInside") ?: throw IllegalArgumentException("invalid lastObservedInside")
+        } else {
+            null
+        }
         return PlaceReminder(
             id = map.string("id") ?: "imported-place-$index",
             name = map.string("name").orEmpty(),
@@ -154,7 +163,8 @@ object ReminderCodec {
             paused = map.boolean("paused") ?: throw IllegalArgumentException("missing or invalid paused"),
             memos = memos,
             createdAtEpochMs = map.long("createdAtEpochMs") ?: now,
-            updatedAtEpochMs = map.long("updatedAtEpochMs") ?: now
+            updatedAtEpochMs = map.long("updatedAtEpochMs") ?: now,
+            lastObservedInside = lastObservedInside
         )
     }
 
