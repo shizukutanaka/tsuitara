@@ -255,6 +255,29 @@ private fun testMemoLengthRoundTrip() {
     check(truncated == "a".repeat(maxMemoChars - 1), "memo length cap does not leave a split surrogate pair")
 }
 
+private fun testStoredReminderSizeBoundary() {
+    val maxMemoText = "a".repeat(MemoItem.MAX_MEMO_CHARS)
+    val stored = (1..10).map { placeIndex ->
+        samplePlace("stored-$placeIndex").copy(
+            memos = (1..ReminderCodec.MAX_MEMOS_PER_PLACE).map { memoIndex ->
+                MemoItem("memo-$placeIndex-$memoIndex", maxMemoText, memoIndex.toLong())
+            }
+        ).normalized()
+    }
+    val encoded = ReminderCodec.exportJson(stored, 2000L)
+    check(encoded.length > ReminderCodec.MAX_BACKUP_BYTES, "probe export exceeds the hostile-backup input limit")
+
+    val externalOutcome = ReminderCodec.importJson(encoded, 3000L)
+    check(externalOutcome.places.isEmpty(), "oversized external backup input remains rejected")
+    check(externalOutcome.errors.singleOrNull()?.contains("maximum size") == true, "oversized external backup rejection is reported")
+
+    val storedOutcome = ReminderCodec.importStoredJson(encoded, 3000L)
+    check(storedOutcome.errors.isEmpty(), "app-owned oversized storage should not be rejected by the external-backup limit: ${storedOutcome.errors}")
+    check(storedOutcome.places.size == stored.size, "all oversized stored places are readable")
+    check(storedOutcome.places.all { it.memos.size == ReminderCodec.MAX_MEMOS_PER_PLACE }, "all oversized stored memos are readable")
+    check(storedOutcome.places.first().memos.first().text == maxMemoText, "oversized stored memo text round trip")
+}
+
 private fun testUnicodeEscapeRoundTrip() {
     val memoTexts = listOf(
         "valid 😀 pair",
@@ -694,6 +717,7 @@ fun main() {
         "Legacy memo overflow import" to ::testLegacyMemoOverflowImport,
         "Memo length round trip" to ::testMemoLengthRoundTrip,
         "Memo whitespace round trip" to ::testMemoWhitespaceRoundTrip,
+        "Stored reminder size boundary" to ::testStoredReminderSizeBoundary,
         "Unicode escape round trip" to ::testUnicodeEscapeRoundTrip,
         "Monitoring restore triggers" to ::testMonitoringRestoreTriggers,
         "Interrupted force restore recovery" to ::testInterruptedForceRestoreRecovery,
