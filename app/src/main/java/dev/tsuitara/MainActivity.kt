@@ -400,7 +400,7 @@ class MainActivity : Activity() {
         }
         val radiusInput = EditText(this).apply {
             hint = getString(R.string.radius_m)
-            setText((existing?.radiusMeters ?: PlaceReminder.DEFAULT_RADIUS_METERS).toInt().toString())
+            setText(DistanceMath.editableRadius(existing?.radiusMeters ?: PlaceReminder.DEFAULT_RADIUS_METERS))
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL
         }
         val latInput = EditText(this).apply {

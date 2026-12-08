@@ -612,6 +612,36 @@ private fun testEditableCoordinateText() {
     check(!DistanceMath.validLongitude(DistanceMath.editableCoordinate(-180.0000004).toDouble()), "out-of-range negative longitude is not rounded back into range before validation")
 }
 
+private fun testEditableRadiusTextAndNameOnlyEdit() {
+    listOf(50f, 200f, 200.5f, 75.25f, 999.75f, 200.1f, 999.9f).forEach { value ->
+        val text = DistanceMath.editableRadius(value)
+        val parsed = text.toFloatOrNull()
+        check(parsed != null && parsed.toBits() == value.toBits(), "editable radius text preserves exact value: value=$value text=$text parsed=$parsed")
+        check(!text.contains('E') && !text.contains('e'), "editable radius text stays plain decimal: $text")
+    }
+    check(DistanceMath.editableRadius(200f) == "200", "whole radii do not gain fixed-precision zero padding")
+
+    val original = samplePlace("fractional-radius").copy(radiusMeters = 200.5f, lastObservedInside = true)
+    val rewrittenRadius = DistanceMath.editableRadius(original.radiusMeters).toFloatOrNull()
+    check(rewrittenRadius != null && rewrittenRadius.toBits() == original.radiusMeters.toBits(), "name-only edit probe keeps the fractional radius bit-for-bit")
+    val renamed = original.copy(name = "renamed", radiusMeters = rewrittenRadius!!)
+    check(renamed.shapeSignature() == original.shapeSignature(), "name-only edit keeps the same shape signature")
+    check(renamed.lastObservedInside == true, "name-only edit keeps the observed inside state")
+    check(
+        TransitionThrottle.key(renamed, entering = true) == TransitionThrottle.key(original, entering = true),
+        "name-only edit keeps the same transition throttle key"
+    )
+
+    val proximity = ProbeProximityRegistrations()
+    val signatures = ProbeRegisteredSignatures()
+    val controller = GeofenceRefreshController(proximity, signatures)
+    controller.refresh(listOf(original))
+    proximity.clearLog()
+    controller.refresh(listOf(renamed))
+    check(proximity.additions.isEmpty(), "name-only edit does not re-add an unchanged proximity registration")
+    check(proximity.removals.isEmpty(), "name-only edit does not remove an unchanged proximity registration")
+}
+
 private fun testNotificationKeys() {
     val first = samplePlace(id = "Aa")
     val second = samplePlace(id = "BB")
@@ -863,6 +893,7 @@ fun main() {
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,
         "Coordinate numeric range validation" to ::testCoordinateNumericRangeValidation,
         "Editable coordinate text" to ::testEditableCoordinateText,
+        "Editable radius text and name-only edit" to ::testEditableRadiusTextAndNameOnlyEdit,
         "Notification keys" to ::testNotificationKeys,
         "Proximity pending intent flags" to ::testProximityPendingIntentFlags,
         "Transition throttle" to ::testTransitionThrottle,
