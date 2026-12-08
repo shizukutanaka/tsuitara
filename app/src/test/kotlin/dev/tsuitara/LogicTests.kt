@@ -1,5 +1,6 @@
 package dev.tsuitara
 
+import android.app.PendingIntent
 import dev.tsuitara.data.DistanceMath
 import dev.tsuitara.data.GeofencePlanner
 import dev.tsuitara.data.MemoItem
@@ -8,6 +9,7 @@ import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.TriggerKind
 import dev.tsuitara.geo.NotificationKeys
+import dev.tsuitara.geo.ProximityPendingIntentFlags
 import dev.tsuitara.geo.RegisteredSignatureCodec
 import dev.tsuitara.geo.TransitionThrottle
 import java.io.ByteArrayInputStream
@@ -320,6 +322,13 @@ private fun testNotificationKeys() {
     check(compositeKeys.size == 6, "exact place ID tags keep simultaneous notifications distinct despite equal hashes")
 }
 
+private fun testProximityPendingIntentFlags() {
+    val flags = ProximityPendingIntentFlags.forBroadcast()
+    check(flags and PendingIntent.FLAG_UPDATE_CURRENT != 0, "proximity broadcasts keep update-current behavior")
+    check(flags and PendingIntent.FLAG_MUTABLE != 0, "proximity broadcasts remain mutable so Android can attach the enter/exit extra")
+    check(flags and PendingIntent.FLAG_IMMUTABLE == 0, "targetSdk 35 rejects immutable proximity alert pending intents")
+}
+
 private fun testTransitionThrottle() {
     check(TransitionThrottle.allows(null, 0L), "first transition notification is allowed")
     check(!TransitionThrottle.allows(0L, 10_000L), "same-direction transition inside the suppression window is rejected")
@@ -382,6 +391,7 @@ fun main() {
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,
         "Editable coordinate text" to ::testEditableCoordinateText,
         "Notification keys" to ::testNotificationKeys,
+        "Proximity pending intent flags" to ::testProximityPendingIntentFlags,
         "Transition throttle" to ::testTransitionThrottle,
         "DistanceMath and normalization" to ::testDistanceAndNormalization
     )
