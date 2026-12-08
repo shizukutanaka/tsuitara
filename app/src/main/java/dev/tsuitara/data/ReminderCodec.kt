@@ -72,7 +72,11 @@ object ReminderCodec {
                 return@forEachIndexed
             }
             try {
-                val place = placeFromJson(item, index, nowEpochMs).normalized()
+                val parsedPlace = placeFromJson(item, index, nowEpochMs)
+                if (parsedPlace.memos.size > MAX_MEMOS_PER_PLACE) {
+                    errors.add("place[$index] has too many memos; only the first $MAX_MEMOS_PER_PLACE were imported")
+                }
+                val place = parsedPlace.normalized()
                 if (!place.isValid()) errors.add("place[$index] has invalid name or coordinates")
                 else places.add(place)
             } catch (error: IllegalArgumentException) {
@@ -117,10 +121,7 @@ object ReminderCodec {
         val trigger = TriggerKind.fromWire(map.string("trigger"))
             ?: throw IllegalArgumentException("unknown trigger")
         val rawMemos = map.list("memos") ?: emptyList<Any?>()
-        if (rawMemos.size > MAX_MEMOS_PER_PLACE) {
-            throw IllegalArgumentException("too many memos")
-        }
-        val memos = rawMemos.mapIndexedNotNull { memoIndex, raw ->
+        val memos = rawMemos.asSequence().mapIndexedNotNull { memoIndex, raw ->
             val memo = raw as? Map<*, *> ?: return@mapIndexedNotNull null
             val text = memo.string("text").orEmpty()
             if (text.isBlank()) null else MemoItem(
@@ -128,7 +129,7 @@ object ReminderCodec {
                 text = text,
                 createdAtEpochMs = memo.long("createdAtEpochMs") ?: now
             )
-        }
+        }.take(MAX_MEMOS_PER_PLACE + 1).toList()
         val latitude = map.double("latitude") ?: throw IllegalArgumentException("missing latitude")
         val longitude = map.double("longitude") ?: throw IllegalArgumentException("missing longitude")
         if (!coordinateInRange(map["latitude"], MIN_LATITUDE, MAX_LATITUDE)) {
