@@ -1,5 +1,7 @@
 package dev.tsuitara.geo
 
+import dev.tsuitara.data.PlaceReminder
+
 object TransitionThrottle {
     const val SUPPRESSION_WINDOW_MS = 300_000L
 
@@ -8,8 +10,8 @@ object TransitionThrottle {
         return nowMs - lastNotifiedAtMs >= SUPPRESSION_WINDOW_MS
     }
 
-    fun key(placeId: String, entering: Boolean): String =
-        (if (entering) "enter" else "exit") + ":" + placeId
+    fun key(place: PlaceReminder, entering: Boolean): String =
+        (if (entering) "enter" else "exit") + ":v2:" + place.shapeSignature() + ":" + place.id
 
     fun migrateLegacyWallClockMark(
         lastNotifiedAtWallClockMs: Long,
@@ -58,17 +60,17 @@ class TransitionNotificationLimiter(
     private val elapsedRealtimeMs: () -> Long,
     private val bootCount: () -> Int
 ) {
-    fun allows(placeId: String, entering: Boolean): Boolean {
+    fun allows(place: PlaceReminder, entering: Boolean): Boolean {
         val nowMs = elapsedRealtimeMs()
         val active = pruneExpired(nowMs)
-        return TransitionThrottle.allows(active[TransitionThrottle.key(placeId, entering)]?.elapsedRealtimeMs, nowMs)
+        return TransitionThrottle.allows(active[TransitionThrottle.key(place, entering)]?.elapsedRealtimeMs, nowMs)
     }
 
-    fun markNotified(placeId: String, entering: Boolean) {
+    fun markNotified(place: PlaceReminder, entering: Boolean) {
         val nowMs = elapsedRealtimeMs()
         val active = pruneExpired(nowMs)
         store.write(
-            active + (TransitionThrottle.key(placeId, entering) to TransitionNotificationMark(nowMs, bootCount()))
+            active + (TransitionThrottle.key(place, entering) to TransitionNotificationMark(nowMs, bootCount()))
         )
     }
 

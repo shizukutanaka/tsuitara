@@ -55,6 +55,13 @@ data class PlaceReminder(
             .map { it.copy(text = MemoItem.normalizedText(it.text)) }
     )
 
+    fun shapeSignature(): String {
+        val latitudeBits = (if (latitude == 0.0) 0.0 else latitude).toBits()
+        val longitudeBits = (if (longitude == 0.0) 0.0 else longitude).toBits()
+        val radiusBits = (if (radiusMeters == 0f) 0f else radiusMeters).toBits()
+        return listOf(latitudeBits, longitudeBits, radiusBits).joinToString(":")
+    }
+
     fun isValid(): Boolean =
         name.isNotBlank() &&
             name.length <= MAX_NAME_CHARS &&

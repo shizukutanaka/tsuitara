@@ -3,6 +3,7 @@ package dev.tsuitara.geo
 import android.content.Context
 import android.os.SystemClock
 import android.provider.Settings
+import dev.tsuitara.data.PlaceReminder
 
 class TransitionNotificationState(context: Context) {
     private val elapsedRealtimeMs: () -> Long = { SystemClock.elapsedRealtime() }
@@ -19,9 +20,9 @@ class TransitionNotificationState(context: Context) {
         bootCount
     )
 
-    fun allows(placeId: String, entering: Boolean): Boolean = limiter.allows(placeId, entering)
+    fun allows(place: PlaceReminder, entering: Boolean): Boolean = limiter.allows(place, entering)
 
-    fun markNotified(placeId: String, entering: Boolean) = limiter.markNotified(placeId, entering)
+    fun markNotified(place: PlaceReminder, entering: Boolean) = limiter.markNotified(place, entering)
 }
 
 private class PreferenceTransitionNotificationMarkStore(

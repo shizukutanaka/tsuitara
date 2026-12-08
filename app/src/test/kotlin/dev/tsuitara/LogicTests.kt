@@ -615,7 +615,7 @@ private fun testTransitionThrottle() {
     check(TransitionThrottle.allows(0L, TransitionThrottle.SUPPRESSION_WINDOW_MS), "same-direction transition is allowed at the window boundary")
     check(!TransitionThrottle.allows(10_000L, 9_999L), "a backwards clock reading does not bypass suppression")
     check(
-        TransitionThrottle.key("place-1", entering = true) != TransitionThrottle.key("place-1", entering = false),
+        TransitionThrottle.key(samplePlace("place-1"), entering = true) != TransitionThrottle.key(samplePlace("place-1"), entering = false),
         "enter and exit throttle state remain independent"
     )
 
@@ -644,6 +644,37 @@ private fun testTransitionThrottle() {
     check(dispatch(TransitionThrottle.SUPPRESSION_WINDOW_MS + 10_000L, entering = false), "exit notification recovers after the suppression window")
 }
 
+private fun testShapeScopedTransitionThrottle() {
+    var monotonicNowMs = 1_000_000L
+    val store = object : TransitionNotificationMarkStore {
+        var marks = emptyMap<String, TransitionNotificationMark>()
+
+        override fun read(): Map<String, TransitionNotificationMark> = marks
+
+        override fun write(marks: Map<String, TransitionNotificationMark>) {
+            this.marks = marks
+        }
+    }
+    val limiter = TransitionNotificationLimiter(store, { monotonicNowMs }, { 7 })
+    val original = samplePlace("shape-place")
+    val sameShapeEdit = original.copy(name = "renamed", trigger = TriggerKind.ARRIVE)
+    val resized = original.copy(radiusMeters = 300f)
+    val moved = original.copy(latitude = original.latitude + 0.001)
+
+    check(limiter.allows(original, entering = true), "first enter notification for a shape is allowed")
+    limiter.markNotified(original, entering = true)
+    monotonicNowMs += 60_000L
+    check(!limiter.allows(original, entering = true), "the same shape remains throttled inside the suppression window")
+    check(!limiter.allows(sameShapeEdit, entering = true), "non-shape edits do not reset transition throttling")
+    check(limiter.allows(resized, entering = true), "a radius edit does not inherit the old shape's enter suppression")
+    check(limiter.allows(moved, entering = true), "a center edit does not inherit the old shape's enter suppression")
+
+    limiter.markNotified(resized, entering = true)
+    monotonicNowMs += 60_000L
+    check(!limiter.allows(resized, entering = true), "the edited shape has its own suppression window")
+    check(!limiter.allows(original, entering = true), "shape-specific throttle marks remain independent")
+}
+
 private fun testBootScopedMonotonicTransitionThrottle() {
     var monotonicNowMs = 1_000_000L
     var bootCount = 7
@@ -657,9 +688,10 @@ private fun testBootScopedMonotonicTransitionThrottle() {
         }
     }
     val limiter = TransitionNotificationLimiter(store, { monotonicNowMs }, { bootCount })
+    val place = samplePlace("place-1")
 
-    check(limiter.allows("place-1", entering = true), "first monotonic transition notification is allowed")
-    limiter.markNotified("place-1", entering = true)
+    check(limiter.allows(place, entering = true), "first monotonic transition notification is allowed")
+    limiter.markNotified(place, entering = true)
     val markedAtMs = monotonicNowMs
     val wallClockAtMarkMs = 1_700_000_000_000L
     var wallClockAdjustmentMs = 0L
@@ -671,7 +703,7 @@ private fun testBootScopedMonotonicTransitionThrottle() {
         wallClockNowMs() - wallClockAtMarkMs >= TransitionThrottle.SUPPRESSION_WINDOW_MS,
         "probe wall clock forward jump crosses the suppression window"
     )
-    check(!limiter.allows("place-1", entering = true), "forward wall-clock jump does not shorten monotonic suppression")
+    check(!limiter.allows(place, entering = true), "forward wall-clock jump does not shorten monotonic suppression")
 
     wallClockAdjustmentMs = -3_600_000L
     monotonicNowMs = markedAtMs + TransitionThrottle.SUPPRESSION_WINDOW_MS
@@ -679,14 +711,14 @@ private fun testBootScopedMonotonicTransitionThrottle() {
         wallClockNowMs() - wallClockAtMarkMs < 0L,
         "probe wall clock backward jump moves the wall reading backwards"
     )
-    check(limiter.allows("place-1", entering = true), "backward wall-clock jump does not extend monotonic suppression")
+    check(limiter.allows(place, entering = true), "backward wall-clock jump does not extend monotonic suppression")
 
-    limiter.markNotified("place-1", entering = true)
+    limiter.markNotified(place, entering = true)
     monotonicNowMs += 10_000L
-    check(!limiter.allows("place-1", entering = true), "same-boot monotonic suppression still applies")
+    check(!limiter.allows(place, entering = true), "same-boot monotonic suppression still applies")
     bootCount = 8
     monotonicNowMs = 20_000L
-    check(limiter.allows("place-1", entering = true), "a mark from the previous boot does not suppress notifications")
+    check(limiter.allows(place, entering = true), "a mark from the previous boot does not suppress notifications")
     check(store.read().isEmpty(), "a mark from the previous boot is pruned")
 
     val mark = TransitionNotificationMark(123_456L, bootCount)
@@ -801,6 +833,7 @@ fun main() {
         "Notification keys" to ::testNotificationKeys,
         "Proximity pending intent flags" to ::testProximityPendingIntentFlags,
         "Transition throttle" to ::testTransitionThrottle,
+        "Shape-scoped transition throttle" to ::testShapeScopedTransitionThrottle,
         "Boot-scoped monotonic transition throttle" to ::testBootScopedMonotonicTransitionThrottle,
         "Name length round trip" to ::testNameLengthRoundTrip,
         "DistanceMath and normalization" to ::testDistanceAndNormalization,
