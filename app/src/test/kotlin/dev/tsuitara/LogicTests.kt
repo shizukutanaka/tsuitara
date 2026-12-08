@@ -308,6 +308,11 @@ private fun testCoordinateNumericRangeValidation() {
         check(outcome.errors.any { it.contains("place[1]") }, "out-of-range $field is reported: $coordinate")
     }
 
+    val negativeZeroJson = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"zero","name":"zero","latitude":-0.0,"longitude":-0.0,"trigger":"arrive","paused":false,"memos":[]}]}"""
+    val negativeZero = ReminderCodec.importJson(negativeZeroJson, 10L).places.single()
+    check(negativeZero.latitude.toBits() == (-0.0).toBits(), "negative zero latitude keeps its exact bits through import")
+    check(negativeZero.longitude.toBits() == (-0.0).toBits(), "negative zero longitude keeps its exact bits through import")
+
     check(DistanceMath.parseLatitudeInput("90") == 90.0, "latitude input accepts the upper boundary")
     check(DistanceMath.parseLongitudeInput("180") == 180.0, "longitude input accepts the upper boundary")
     listOf(

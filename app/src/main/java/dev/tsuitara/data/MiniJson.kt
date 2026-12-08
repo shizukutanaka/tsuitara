@@ -213,7 +213,8 @@ object MiniJson {
             val text = input.substring(start, position)
             return if (floating) {
                 try {
-                    BigDecimal(text)
+                    val decimal = BigDecimal(text)
+                    if (text.startsWith("-") && decimal.compareTo(BigDecimal.ZERO) == 0) -0.0 else decimal
                 } catch (_: NumberFormatException) {
                     fail("Bad floating point number")
                 }
