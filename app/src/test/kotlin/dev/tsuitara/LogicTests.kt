@@ -9,6 +9,7 @@ import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.TriggerKind
 import dev.tsuitara.geo.NotificationKeys
 import dev.tsuitara.geo.RegisteredSignatureCodec
+import dev.tsuitara.geo.TransitionThrottle
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
 
@@ -298,6 +299,42 @@ private fun testNotificationKeys() {
     check(compositeKeys.size == 6, "exact place ID tags keep simultaneous notifications distinct despite equal hashes")
 }
 
+private fun testTransitionThrottle() {
+    check(TransitionThrottle.allows(null, 0L), "first transition notification is allowed")
+    check(!TransitionThrottle.allows(0L, 10_000L), "same-direction transition inside the suppression window is rejected")
+    check(!TransitionThrottle.allows(0L, TransitionThrottle.SUPPRESSION_WINDOW_MS - 1L), "suppression continues until the window boundary")
+    check(TransitionThrottle.allows(0L, TransitionThrottle.SUPPRESSION_WINDOW_MS), "same-direction transition is allowed at the window boundary")
+    check(!TransitionThrottle.allows(10_000L, 9_999L), "a backwards clock reading does not bypass suppression")
+    check(
+        TransitionThrottle.key("place-1", entering = true) != TransitionThrottle.key("place-1", entering = false),
+        "enter and exit throttle state remain independent"
+    )
+
+    var lastEnterNotificationAtMs: Long? = null
+    var lastExitNotificationAtMs: Long? = null
+    fun dispatch(atMs: Long, entering: Boolean): Boolean {
+        val lastAtMs = if (entering) lastEnterNotificationAtMs else lastExitNotificationAtMs
+        val allowed = TransitionThrottle.allows(lastAtMs, atMs)
+        if (allowed) {
+            if (entering) lastEnterNotificationAtMs = atMs else lastExitNotificationAtMs = atMs
+        }
+        return allowed
+    }
+
+    val rapidCrossings = listOf(
+        dispatch(0L, entering = true),
+        dispatch(10_000L, entering = false),
+        dispatch(20_000L, entering = true),
+        dispatch(30_000L, entering = false)
+    )
+    check(
+        rapidCrossings == listOf(true, true, false, false),
+        "rapid boundary oscillation suppresses repeated notifications in each direction: $rapidCrossings"
+    )
+    check(dispatch(TransitionThrottle.SUPPRESSION_WINDOW_MS, entering = true), "enter notification recovers after the suppression window")
+    check(dispatch(TransitionThrottle.SUPPRESSION_WINDOW_MS + 10_000L, entering = false), "exit notification recovers after the suppression window")
+}
+
 private fun testDistanceAndNormalization() {
     val oneDegreeLatitude = DistanceMath.haversineMeters(0.0, 0.0, 1.0, 0.0)
     checkClose(111195.0, oneDegreeLatitude, 500.0, "haversine one degree latitude")
@@ -323,6 +360,7 @@ fun main() {
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,
         "Editable coordinate text" to ::testEditableCoordinateText,
         "Notification keys" to ::testNotificationKeys,
+        "Transition throttle" to ::testTransitionThrottle,
         "DistanceMath and normalization" to ::testDistanceAndNormalization
     )
     var passed = 0

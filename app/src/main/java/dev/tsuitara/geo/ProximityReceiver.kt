@@ -16,6 +16,10 @@ class ProximityReceiver : BroadcastReceiver() {
         val store = ReminderStore(context)
         val place = store.load().firstOrNull { it.id == placeId } ?: return
         if (place.paused || !GeofencePlanner.shouldNotify(place.trigger, entering)) return
+        val nowMs = System.currentTimeMillis()
+        val transitionState = TransitionNotificationState(context)
+        if (!TransitionThrottle.allows(transitionState.lastNotifiedAtMs(place.id, entering), nowMs)) return
         NotificationHelper(context).sendTransition(place, entering)
+        transitionState.markNotified(place.id, entering, nowMs)
     }
 }
