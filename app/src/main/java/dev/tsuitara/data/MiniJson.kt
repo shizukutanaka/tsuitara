@@ -1,5 +1,8 @@
 package dev.tsuitara.data
 
+import java.math.BigDecimal
+import java.math.BigInteger
+
 object MiniJson {
     private const val MAX_DEPTH = 64
 
@@ -23,7 +26,8 @@ object MiniJson {
             null -> out.append("null")
             is String -> writeString(out, value)
             is Boolean -> out.append(if (value) "true" else "false")
-            is Int, is Long -> out.append(value.toString())
+            is Int, is Long, is BigInteger -> out.append(value.toString())
+            is BigDecimal -> out.append(value.toString())
             is Float, is Double -> {
                 val number = (value as Number).toDouble()
                 if (!number.isFinite()) throw IllegalArgumentException("JSON numbers must be finite")
@@ -208,9 +212,14 @@ object MiniJson {
             }
             val text = input.substring(start, position)
             return if (floating) {
-                text.toDoubleOrNull() ?: fail("Bad floating point number")
+                try {
+                    val decimal = BigDecimal(text)
+                    if (text.startsWith("-") && decimal.compareTo(BigDecimal.ZERO) == 0) -0.0 else decimal
+                } catch (_: NumberFormatException) {
+                    fail("Bad floating point number")
+                }
             } else {
-                text.toLongOrNull() ?: fail("Bad integer")
+                text.toLongOrNull() ?: BigInteger(text)
             }
         }
 

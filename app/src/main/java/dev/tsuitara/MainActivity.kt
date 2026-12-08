@@ -447,9 +447,9 @@ class MainActivity : Activity() {
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val name = nameInput.text.toString().trim()
-                val lat = latInput.text.toString().toDoubleOrNull()
-                val lon = lonInput.text.toString().toDoubleOrNull()
-                if (name.isEmpty() || lat == null || lon == null || !DistanceMath.validLatitude(lat) || !DistanceMath.validLongitude(lon)) {
+                val lat = DistanceMath.parseLatitudeInput(latInput.text.toString())
+                val lon = DistanceMath.parseLongitudeInput(lonInput.text.toString())
+                if (name.isEmpty() || lat == null || lon == null) {
                     toast(R.string.invalid_place)
                     return@setOnClickListener
                 }
