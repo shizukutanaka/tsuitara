@@ -1,6 +1,7 @@
 package dev.tsuitara
 
 import android.app.PendingIntent
+import dev.tsuitara.data.AtomicFileWrite
 import dev.tsuitara.data.DistanceMath
 import dev.tsuitara.data.GeofencePlanner
 import dev.tsuitara.data.MemoItem
@@ -25,7 +26,9 @@ import dev.tsuitara.geo.TransitionNotificationMarkStore
 import dev.tsuitara.geo.TransitionObservation
 import dev.tsuitara.geo.TransitionThrottle
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.math.BigDecimal
+import java.nio.file.Files
 import kotlin.math.abs
 
 private fun samplePlace(
@@ -949,6 +952,28 @@ private fun testExtremeCoordinateDistance() {
     checkClose(20015086.796, nearAntipodalDistance, 1.0, "near-antipodal distance stays near half the earth circumference")
 }
 
+private fun testAtomicFileWrite() {
+    val directory = Files.createTempDirectory("tsuitara-atomic").toFile()
+    try {
+        val target = File(directory, "tsuitara-reminders.json")
+        AtomicFileWrite.writeText(target, "first")
+        check(target.readText(Charsets.UTF_8) == "first", "atomic write creates the target with the new content")
+        AtomicFileWrite.writeText(target, "second-longer-content")
+        check(target.readText(Charsets.UTF_8) == "second-longer-content", "atomic write replaces the old content")
+        AtomicFileWrite.writeText(target, "x")
+        check(target.readText(Charsets.UTF_8) == "x", "atomic write does not leave trailing bytes of the old content")
+        check(!File(directory, target.name + ".tmp").exists(), "atomic write leaves no temporary file behind")
+        // A torn temporary file from an interrupted write must not affect the target.
+        File(directory, target.name + ".tmp").writeText("{\"places\":[", Charsets.UTF_8)
+        check(target.readText(Charsets.UTF_8) == "x", "an interrupted write leaves the previous content intact")
+        AtomicFileWrite.writeText(target, "recovered")
+        check(target.readText(Charsets.UTF_8) == "recovered", "the next write recovers over a stale temporary file")
+        check(!File(directory, target.name + ".tmp").exists(), "recovery write leaves no temporary file behind")
+    } finally {
+        directory.deleteRecursively()
+    }
+}
+
 fun main() {
     val tests = listOf(
         "MiniJson" to ::testMiniJson,
@@ -982,7 +1007,8 @@ fun main() {
         "Exit confirmation" to ::testExitConfirmation,
         "Name length round trip" to ::testNameLengthRoundTrip,
         "DistanceMath and normalization" to ::testDistanceAndNormalization,
-        "Extreme coordinate distance" to ::testExtremeCoordinateDistance
+        "Extreme coordinate distance" to ::testExtremeCoordinateDistance,
+        "Atomic file write" to ::testAtomicFileWrite
     )
     var passed = 0
     tests.forEach { (name, test) ->

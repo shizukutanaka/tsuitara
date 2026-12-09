@@ -48,6 +48,7 @@ class MainActivity : Activity() {
     private var places: List<PlaceReminder> = emptyList()
     private var lastReport: RegistrationReport? = null
     private var pendingExportJson: String? = null
+    private var reportedLoadErrors: List<String> = emptyList()
     private var backgroundPromptShown = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -126,6 +127,11 @@ class MainActivity : Activity() {
         if (report != null && (report.failedIds.isNotEmpty() || report.missingPermission)) {
             toast(R.string.fence_error)
         }
+        val loadErrors = store.lastLoadErrors
+        if (loadErrors.isNotEmpty() && loadErrors != reportedLoadErrors) {
+            toast(getString(R.string.load_warning, loadErrors.size))
+        }
+        reportedLoadErrors = loadErrors
     }
 
     private fun render() {
