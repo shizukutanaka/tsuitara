@@ -8,6 +8,9 @@ import dev.tsuitara.data.MiniJson
 import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.TriggerKind
+import dev.tsuitara.geo.ExitBeginResult
+import dev.tsuitara.geo.ExitConfirmation
+import dev.tsuitara.geo.ExitConfirmationTracker
 import dev.tsuitara.geo.GeofenceRefreshController
 import dev.tsuitara.geo.MonitoringRestore
 import dev.tsuitara.geo.NotificationKeys
@@ -826,6 +829,60 @@ private fun testBootScopedMonotonicTransitionThrottle() {
     )
 }
 
+private fun testExitConfirmation() {
+    var monotonicNowMs = 500_000L
+    var bootCount = 3
+    val store = object : TransitionNotificationMarkStore {
+        var marks = emptyMap<String, TransitionNotificationMark>()
+
+        override fun read(): Map<String, TransitionNotificationMark> = marks
+
+        override fun write(marks: Map<String, TransitionNotificationMark>) {
+            this.marks = marks
+        }
+    }
+    val tracker = ExitConfirmationTracker(store, { monotonicNowMs }, { bootCount })
+    val place = samplePlace("place-1")
+    val other = samplePlace("place-2")
+
+    check(tracker.pendingMark(place) == null, "no pending exit before any observation")
+    check(!tracker.isDue(place), "no pending exit is never due")
+    check(tracker.begin(place) == ExitBeginResult.STARTED, "first exit observation starts confirmation")
+    check(tracker.pendingMark(place) != null, "pending exit is recorded")
+    check(
+        tracker.dueAtMs(place) == 500_000L + ExitConfirmation.CONFIRM_WINDOW_MS,
+        "due time is the observation time plus the confirmation window"
+    )
+    check(tracker.begin(place) == ExitBeginResult.ALREADY_PENDING, "second exit observation while pending does not restart the window")
+    check(!tracker.isDue(place), "pending exit is not due before the window elapses")
+    monotonicNowMs += ExitConfirmation.CONFIRM_WINDOW_MS - 1L
+    check(!tracker.isDue(place), "pending exit is not due one millisecond before the window")
+    monotonicNowMs += 1L
+    check(tracker.isDue(place), "pending exit is due once the window has elapsed")
+
+    tracker.cancel(place)
+    check(tracker.pendingMark(place) == null, "an enter cancels the pending exit")
+    check(!tracker.isDue(place), "cancelled exit is not due")
+
+    check(tracker.begin(place) == ExitBeginResult.STARTED, "exit after a cancelled one starts a new confirmation")
+    monotonicNowMs += ExitConfirmation.CONFIRM_WINDOW_MS + 1L
+    check(tracker.begin(place) == ExitBeginResult.STARTED, "a stale pending exit past its window is replaced, not deferred forever")
+    check(
+        tracker.dueAtMs(place) == monotonicNowMs + ExitConfirmation.CONFIRM_WINDOW_MS,
+        "replaced pending exit gets a fresh due time"
+    )
+
+    check(tracker.begin(other) == ExitBeginResult.STARTED, "pending exits are tracked per place")
+    tracker.cancel(place)
+    check(tracker.pendingMark(place) == null, "cancelling one place clears only its own pending exit")
+    check(tracker.pendingMark(other) != null, "cancelling one place keeps the other pending exit")
+
+    bootCount = 4
+    monotonicNowMs = 10_000L
+    check(tracker.pendingMark(other) == null, "a pending exit from a previous boot is discarded")
+    check(store.read().isEmpty(), "pending exits from a previous boot are pruned")
+}
+
 private fun testNameLengthRoundTrip() {
     val maxNameChars = PlaceReminder.MAX_NAME_CHARS
     val backupBreakingName = "a".repeat(ReminderCodec.MAX_BACKUP_BYTES)
@@ -899,6 +956,7 @@ fun main() {
         "Transition throttle" to ::testTransitionThrottle,
         "Shape-scoped transition throttle" to ::testShapeScopedTransitionThrottle,
         "Boot-scoped monotonic transition throttle" to ::testBootScopedMonotonicTransitionThrottle,
+        "Exit confirmation" to ::testExitConfirmation,
         "Name length round trip" to ::testNameLengthRoundTrip,
         "DistanceMath and normalization" to ::testDistanceAndNormalization,
         "Extreme coordinate distance" to ::testExtremeCoordinateDistance

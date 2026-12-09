@@ -19,6 +19,7 @@ class GeofenceScheduler(context: Context) {
 
     companion object {
         const val ACTION_PROXIMITY = "dev.tsuitara.action.PROXIMITY"
+        const val ACTION_EXIT_RECHECK = "dev.tsuitara.action.EXIT_RECHECK"
         const val EXTRA_PLACE_ID = "dev.tsuitara.extra.PLACE_ID"
     }
 }
