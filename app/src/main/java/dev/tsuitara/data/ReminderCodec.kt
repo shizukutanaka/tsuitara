@@ -68,6 +68,7 @@ object ReminderCodec {
         val rawPlaces = root.list("places") ?: return ImportOutcome(emptyList(), listOf("missing places"))
         val places = mutableListOf<PlaceReminder>()
         val errors = mutableListOf<String>()
+        val seenIds = mutableSetOf<String>()
         if (rawPlaces.size > MAX_PLACES) {
             errors.add("too many places; only the first $MAX_PLACES were imported")
         }
@@ -82,9 +83,19 @@ object ReminderCodec {
                 if (parsedPlace.memos.size > MAX_MEMOS_PER_PLACE) {
                     errors.add("place[$index] has too many memos; only the first $MAX_MEMOS_PER_PLACE were imported")
                 }
-                val place = parsedPlace.normalized()
-                if (!place.isValid()) errors.add("place[$index] has invalid name or coordinates")
-                else places.add(place)
+                val normalizedPlace = parsedPlace.normalized()
+                if (!normalizedPlace.isValid()) {
+                    errors.add("place[$index] has invalid name or coordinates")
+                } else if (seenIds.add(normalizedPlace.id)) {
+                    places.add(normalizedPlace)
+                } else {
+                    // Stored data is keyed by place id (geofence registration,
+                    // edits, deletes), so two places sharing one id would
+                    // corrupt each other. Keep both, as mergePlaces does for
+                    // collisions with existing places, but say so.
+                    errors.add("place[$index] has a duplicate id; it was imported as a copy")
+                    places.add(normalizedPlace.copy(id = UUID.randomUUID().toString()))
+                }
             } catch (error: IllegalArgumentException) {
                 errors.add("place[$index]: ${error.message}")
             }
@@ -166,7 +177,7 @@ object ReminderCodec {
             null
         }
         return PlaceReminder(
-            id = map.string("id") ?: "imported-place-$index",
+            id = map.string("id")?.takeIf { it.isNotBlank() } ?: "imported-place-$index",
             name = map.string("name").orEmpty(),
             latitude = latitude,
             longitude = longitude,

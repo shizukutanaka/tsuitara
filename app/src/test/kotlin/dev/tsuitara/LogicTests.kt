@@ -146,6 +146,28 @@ private fun testCodecValidationAndMerge() {
     check(merged.size == 2, "re-imported same ID is preserved as a copy instead of destroying local data")
 }
 
+private fun testImportDuplicateAndBlankIds() {
+    val duplicate = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"dup","name":"first","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"memos":[]},{"id":"dup","name":"second","latitude":30,"longitude":40,"trigger":"leave","paused":false,"memos":[]}]}"""
+    val duplicateOutcome = ReminderCodec.importJson(duplicate, 10L)
+    check(duplicateOutcome.places.size == 2, "both places with a duplicated id are imported")
+    check(duplicateOutcome.places.map { it.id }.toSet().size == 2, "duplicated ids are made unique on import")
+    check(duplicateOutcome.places.first().id == "dup", "the first place keeps the shared id")
+    check(duplicateOutcome.places.map { it.name } == listOf("first", "second"), "no place is lost to an id collision")
+    check(duplicateOutcome.errors.any { it.contains("duplicate id") }, "a duplicated id is reported instead of silently corrupting identity")
+
+    val blank = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"","name":"empty","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"memos":[]},{"id":"   ","name":"spaces","latitude":30,"longitude":40,"trigger":"leave","paused":false,"memos":[]}]}"""
+    val blankOutcome = ReminderCodec.importJson(blank, 10L)
+    check(blankOutcome.places.size == 2, "places with blank ids are imported")
+    check(blankOutcome.places.all { it.id.isNotBlank() }, "blank ids are replaced with synthesized ids")
+    check(blankOutcome.places.map { it.id }.toSet().size == 2, "synthesized ids for blank ids are unique")
+
+    val storedOutcome = ReminderCodec.importStoredJson(duplicate, 10L)
+    check(storedOutcome.places.map { it.id }.toSet().size == 2, "stored data reload also resolves duplicate ids")
+
+    val merged = ReminderCodec.mergePlaces(duplicateOutcome.places, duplicateOutcome.places)
+    check(merged.map { it.id }.toSet().size == merged.size, "ids stay unique after merging imported places")
+}
+
 private fun testImportBounds() {
     val padding = "x".repeat(ReminderCodec.MAX_BACKUP_BYTES)
     val oversized = """{"format":"tsuitara-reminders","version":1,"places":[],"padding":"$padding"}"""
@@ -933,6 +955,7 @@ fun main() {
         "ReminderCodec round trip" to ::testCodecRoundTrip,
         "Reminder flag round trip" to ::testReminderFlagRoundTrip,
         "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
+        "Import duplicate and blank ids" to ::testImportDuplicateAndBlankIds,
         "Import bounds" to ::testImportBounds,
         "Memo limit round trip" to ::testMemoLimitRoundTrip,
         "Legacy memo overflow import" to ::testLegacyMemoOverflowImport,
