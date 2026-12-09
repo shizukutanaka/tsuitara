@@ -56,6 +56,7 @@
     <string name="channel_description">保存した場所への到着・離脱の通知</string>
     <string name="test_sent">テスト通知を送りました。</string>
     <string name="import_result">%1$d件を読み込みました。%2$d件をスキップしました。</string>
+    <string name="load_warning">保存データの一部をそのまま読み込めませんでした（%1$d件）。可能なものは保持しました。</string>
     <string name="export_done">書き出しが完了しました。</string>
     <string name="export_failed">書き出しに失敗しました。</string>
     <string name="import_failed">読み込みに失敗しました。TsuitaraのJSONバックアップを選んでください。</string>

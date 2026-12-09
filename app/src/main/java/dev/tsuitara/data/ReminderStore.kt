@@ -8,12 +8,32 @@ class ReminderStore(context: Context) {
     private val appContext = context.applicationContext
     private val file = File(appContext.filesDir, "tsuitara-reminders.json")
 
+    /**
+     * Problems reported by the most recent [load] (for example a duplicated
+     * place id that had to be imported as a copy, or saved data that could
+     * not be read at all). The user-initiated import path already surfaces
+     * its own errors, but stored data is parsed on every load, including
+     * from background receivers, so the outcome is kept here for the UI to
+     * show instead of being silently dropped.
+     */
+    @Volatile
+    var lastLoadErrors: List<String> = emptyList()
+        private set
+
     @Synchronized
     fun load(): List<PlaceReminder> {
-        if (!file.exists()) return emptyList()
+        if (!file.exists()) {
+            lastLoadErrors = emptyList()
+            return emptyList()
+        }
         return try {
-            ReminderCodec.importStoredJson(file.readText(Charsets.UTF_8)).places
-        } catch (_: Exception) {
+            val outcome = ReminderCodec.importStoredJson(file.readText(Charsets.UTF_8))
+            lastLoadErrors = outcome.errors
+            outcome.places
+        } catch (error: Exception) {
+            lastLoadErrors = listOf(
+                "saved data could not be read: ${error.message ?: error.javaClass.simpleName}"
+            )
             emptyList()
         }
     }
@@ -21,7 +41,7 @@ class ReminderStore(context: Context) {
     @Synchronized
     fun replaceAll(places: List<PlaceReminder>) {
         val normalized = places.map { it.normalized() }.filter { it.isValid() }
-        file.writeText(ReminderCodec.exportJson(normalized, System.currentTimeMillis()), Charsets.UTF_8)
+        AtomicFileWrite.writeText(file, ReminderCodec.exportJson(normalized, System.currentTimeMillis()))
     }
 
     @Synchronized
