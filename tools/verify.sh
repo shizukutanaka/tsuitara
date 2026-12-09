@@ -50,6 +50,7 @@ PURE_FILES=(
   "$ROOT/app/src/main/java/dev/tsuitara/geo/NotificationKeys.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/ProximityPendingIntentFlags.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/TransitionThrottle.kt"
+  "$ROOT/app/src/main/java/dev/tsuitara/geo/ExitConfirmation.kt"
 )
 "$KOTLINC" "${PURE_FILES[@]}" "$ROOT/app/src/test/kotlin/dev/tsuitara/LogicTests.kt" -Xmetadata-version=1.9 -classpath "$ANDROID_JAR" -include-runtime -d "$V/tsuitara-tests.jar"
 java -jar "$V/tsuitara-tests.jar"
