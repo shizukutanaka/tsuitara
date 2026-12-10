@@ -457,11 +457,11 @@ class MainActivity : Activity() {
                 val name = nameInput.text.toString().trim()
                 val lat = DistanceMath.parseLatitudeInput(latInput.text.toString())
                 val lon = DistanceMath.parseLongitudeInput(lonInput.text.toString())
-                if (name.isEmpty() || lat == null || lon == null) {
+                val radius = DistanceMath.parseRadiusInput(radiusInput.text.toString())
+                if (name.isEmpty() || lat == null || lon == null || radius == null) {
                     toast(R.string.invalid_place)
                     return@setOnClickListener
                 }
-                val radius = radiusInput.text.toString().toFloatOrNull() ?: PlaceReminder.DEFAULT_RADIUS_METERS
                 val trigger = when (spinner.selectedItemPosition) {
                     1 -> TriggerKind.LEAVE
                     2 -> TriggerKind.BOTH

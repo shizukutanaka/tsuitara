@@ -38,6 +38,28 @@ object DistanceMath {
         return decimal.toDouble()
     }
 
+    /**
+     * Parses the radius field of the place editor. A blank field keeps the
+     * historical default, and finite values are returned as-is (the save
+     * path clamps them into the supported range). Anything else is null so
+     * the editor can reject it like an invalid coordinate: parsing with
+     * [String.toFloatOrNull] would accept "NaN", "Infinity" and digit
+     * strings that overflow Float, and a non-finite radius makes the place
+     * invalid, so saving would silently drop it — deleting the existing
+     * place when the bad value came from an edit.
+     */
+    fun parseRadiusInput(text: String): Float? {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return PlaceReminder.DEFAULT_RADIUS_METERS
+        val decimal = try {
+            BigDecimal(trimmed)
+        } catch (_: NumberFormatException) {
+            return null
+        }
+        val value = decimal.toFloat()
+        return if (value.isFinite()) value else null
+    }
+
     fun editableCoordinate(value: Double): String =
         if (value.isFinite()) BigDecimal.valueOf(value).stripTrailingZeros().toPlainString() else value.toString()
 
