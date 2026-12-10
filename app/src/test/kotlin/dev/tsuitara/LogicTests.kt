@@ -670,6 +670,27 @@ private fun testEditableRadiusTextAndNameOnlyEdit() {
     check(proximity.removals.isEmpty(), "name-only edit does not remove an unchanged proximity registration")
 }
 
+private fun testRadiusInputParsing() {
+    check(DistanceMath.parseRadiusInput("200") == 200f, "whole radius parses")
+    check(DistanceMath.parseRadiusInput("200.5")?.toBits() == (200.5f).toBits(), "fractional radius parses bit-for-bit")
+    check(DistanceMath.parseRadiusInput(" 150 ") == 150f, "radius input is trimmed")
+    check(DistanceMath.parseRadiusInput("") == PlaceReminder.DEFAULT_RADIUS_METERS, "blank radius keeps the default")
+    check(DistanceMath.parseRadiusInput("   ") == PlaceReminder.DEFAULT_RADIUS_METERS, "whitespace-only radius keeps the default")
+    check(DistanceMath.parseRadiusInput("-5") == -5f, "finite negative radius parses and is clamped by normalization")
+    check(DistanceMath.parseRadiusInput("3e38")?.isFinite() == true, "large finite radius parses")
+    // The editor used to parse with toFloatOrNull, which accepts these as
+    // non-finite values; a place carrying one is invalid, so saving dropped
+    // it silently (deleting the existing place on an edit).
+    listOf("NaN", "Infinity", "-Infinity", "1e39", "-1e39", "1e309", "9".repeat(40), "abc", "200abc", "0x1.8p3").forEach { text ->
+        check(DistanceMath.parseRadiusInput(text) == null, "radius input must be rejected: $text")
+    }
+    // Every accepted radius must keep the place saveable.
+    listOf("50", "200", "200.5", "1000", "5000", "10", "-5", "3e38").forEach { text ->
+        val radius = DistanceMath.parseRadiusInput(text)
+        check(radius != null && samplePlace().copy(radiusMeters = radius).normalized().isValid(), "accepted radius stays saveable: $text")
+    }
+}
+
 private fun testNotificationKeys() {
     val first = samplePlace(id = "Aa")
     val second = samplePlace(id = "BB")
@@ -999,6 +1020,7 @@ fun main() {
         "Coordinate numeric range validation" to ::testCoordinateNumericRangeValidation,
         "Editable coordinate text" to ::testEditableCoordinateText,
         "Editable radius text and name-only edit" to ::testEditableRadiusTextAndNameOnlyEdit,
+        "Radius input parsing" to ::testRadiusInputParsing,
         "Notification keys" to ::testNotificationKeys,
         "Proximity pending intent flags" to ::testProximityPendingIntentFlags,
         "Transition throttle" to ::testTransitionThrottle,
