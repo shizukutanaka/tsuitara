@@ -66,7 +66,7 @@
 |---|---|---|
 | 起動時の権限要求 | `requestNeededPermissions()`、要求コード `REQUEST_FOREGROUND_PERMISSIONS = 43` | 位置情報 FINE/COARSE。Android 13 以上では通知 `POST_NOTIFICATIONS` も |
 | 背景位置情報の案内 | `backgroundLocationMissing()`、`requestBackgroundPermissionIfNeeded()`、要求コード `REQUEST_BACKGROUND_PERMISSION = 44` | Android 11 以上では設定画面への案内ダイアログ（`background_location_title` / `open_settings` → `openAppSettings()`）。表示は1プロセスに1回まで |
-| 権限結果の反映 | `onRequestPermissionsResult()`、`onResume()` → `refreshData()` | 画面に戻るたびに再読み込みと再登録 |
+| 権限結果の反映 | `onRequestPermissionsResult()`、`onResume()` → `refreshData()` | 画面に戻るたびに再読み込みし、`force = true` で全件再登録する。OS 側で消えた proximity alert を署名へ依存せず復元する |
 
 ### 1.7 検知と通知（`dev.tsuitara.geo`）
 
@@ -81,7 +81,7 @@
 | 通知の重複抑制 | `TransitionNotificationLimiter` / `TransitionThrottle`（`TransitionNotificationState.kt`、`TransitionThrottle.kt`） | 同じ場所・同じ遷移・同じ形（座標と半径）の再通知を 5 分間抑制。記録は SharedPreferences `transition-notification-state`、離脱確認用は `exit-confirmation-state` |
 | 通知の表示 | `NotificationHelper.show(...)` | チャンネル ID `place-reminders`、重要度 HIGH。本文はメモ全文（無ければ `memo_fallback`）。タップで `MainActivity` を開く |
 | 通知 ID の割り当て | `NotificationKeys` | テスト = 100000、到着 = 200000、離脱 = 300000。タグは場所 ID |
-| 再起動・更新後の監視復元 | `BootReceiver`（Manifest 登録、アクション `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`） → `MonitoringRestore.shouldRestore(action)` → `GeofenceScheduler.refresh(..., force = true)` | 全件を強制再登録する |
+| 再起動・更新後の監視復元 | `BootReceiver`（Manifest 登録、アクション `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`） → `MonitoringRestore.shouldRestore(action)` → `GeofenceScheduler.refresh(..., force = true)` | 全件を強制再登録する。位置情報の切替復帰は `MainActivity` が実行中に `LocationManager.MODE_CHANGED_ACTION` を動的購読し、有効化を `MonitoringRestore.shouldRestoreLocationMode(...)` で確認して全件強制再登録する。アプリが居ない間の切替は次回起動時の強制再登録で復元する |
 
 ### 1.8 データと保存（`dev.tsuitara.data`）
 
@@ -140,7 +140,7 @@
 ## 4. 確かめ方
 
 - 全体検証: `./tools/verify.sh`
-  - ロジックテスト（`app/src/test/kotlin/dev/tsuitara/LogicTests.kt` のテスト関数 34 件）を kotlinc でコンパイルして実行
+  - ロジックテスト（`app/src/test/kotlin/dev/tsuitara/LogicTests.kt` のテスト関数 35 件）を kotlinc でコンパイルして実行
   - 全 Kotlin ソースが `platforms/android-35/android.jar` に対してコンパイルできること
   - `aapt2 compile` / `link` によるリソース検証
   - `values` と `values-ja` の文字列キー一致
