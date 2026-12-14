@@ -436,6 +436,16 @@ private fun testMonitoringRestoreTriggers() {
     check(MonitoringRestore.MY_PACKAGE_REPLACED_ACTION == "android.intent.action.MY_PACKAGE_REPLACED", "package replacement action matches the platform broadcast")
     check(!MonitoringRestore.shouldRestore(null), "missing action does not restore monitoring")
     check(!MonitoringRestore.shouldRestore("android.intent.action.PACKAGE_REPLACED"), "other package replacement broadcasts do not restore this app's monitoring")
+    check(MonitoringRestore.LOCATION_MODE_CHANGED_ACTION == "android.location.MODE_CHANGED", "location mode action matches the platform broadcast")
+    check(
+        MonitoringRestore.shouldRestoreLocationMode(MonitoringRestore.LOCATION_MODE_CHANGED_ACTION, locationEnabled = true),
+        "location service re-enable restores monitoring"
+    )
+    check(
+        !MonitoringRestore.shouldRestoreLocationMode(MonitoringRestore.LOCATION_MODE_CHANGED_ACTION, locationEnabled = false),
+        "location service disable does not re-register while the platform is still off"
+    )
+    check(!MonitoringRestore.shouldRestoreLocationMode(null, locationEnabled = true), "missing location mode action does not restore monitoring")
 }
 
 private class ProbeProximityRegistrations : ProximityRegistrationPort {
@@ -513,6 +523,33 @@ private fun testInterruptedForceRestoreRecovery() {
     controller.refresh(places)
     check(proximity.active.toSet() == ids, "a later refresh must restore places missing after interrupted force restore")
     check(signatures.read().keys == ids, "recovered refresh records every restored place")
+}
+
+private fun testStartupRegistrationReconciliation() {
+    val places = listOf(
+        samplePlace("startup-a", updated = 3000L),
+        samplePlace("startup-b", updated = 2000L),
+        samplePlace("startup-paused", updated = 4000L, paused = true)
+    )
+    val proximity = ProbeProximityRegistrations()
+    val signatures = ProbeRegisteredSignatures()
+    val controller = GeofenceRefreshController(proximity, signatures)
+
+    controller.refresh(places)
+    val expected = GeofencePlanner.build(places).monitorable.map { it.id }.toSet()
+    check(proximity.active.toSet() == expected, "initial registration probe setup incomplete")
+
+    proximity.clearActiveForReboot()
+    proximity.clearLog()
+    controller.refresh(places, force = true)
+
+    check(
+        proximity.active.size == GeofencePlanner.build(places).monitorable.size,
+        "startup registered count matches the persisted monitorable definition count"
+    )
+    check(proximity.active.toSet() == expected, "startup restore re-registers every persisted monitorable definition")
+    check(signatures.read().keys == expected, "startup restore records exactly the persisted monitorable definitions")
+    check(proximity.additions.count { it in expected } == expected.size, "startup force restore adds each monitorable definition again")
 }
 
 private fun testRegisteredSignatureCodec() {
@@ -876,6 +913,7 @@ private fun testBootScopedMonotonicTransitionThrottle() {
 }
 
 private fun testExitConfirmation() {
+    check(ExitConfirmation.CONFIRM_WINDOW_MS == 180_000L, "exit confirmation window remains three minutes")
     var monotonicNowMs = 500_000L
     var bootCount = 3
     val store = object : TransitionNotificationMarkStore {
@@ -1014,6 +1052,7 @@ fun main() {
         "Pause invalidates transition observation" to ::testPauseInvalidatesTransitionObservation,
         "Monitoring restore triggers" to ::testMonitoringRestoreTriggers,
         "Interrupted force restore recovery" to ::testInterruptedForceRestoreRecovery,
+        "Startup registration reconciliation" to ::testStartupRegistrationReconciliation,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,

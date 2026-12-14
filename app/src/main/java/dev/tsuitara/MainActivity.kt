@@ -3,7 +3,10 @@ package dev.tsuitara
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.Location
@@ -35,6 +38,7 @@ import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.ReminderStore
 import dev.tsuitara.data.TriggerKind
 import dev.tsuitara.geo.GeofenceScheduler
+import dev.tsuitara.geo.MonitoringRestore
 import dev.tsuitara.geo.NotificationHelper
 import dev.tsuitara.geo.RegistrationReport
 import dev.tsuitara.ui.OfflinePinView
@@ -50,6 +54,7 @@ class MainActivity : Activity() {
     private var pendingExportJson: String? = null
     private var reportedLoadErrors: List<String> = emptyList()
     private var backgroundPromptShown = false
+    private var locationModeReceiver: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -119,9 +124,9 @@ class MainActivity : Activity() {
         return row
     }
 
-    private fun refreshData() {
+    private fun refreshData(forceGeofenceRestore: Boolean = false) {
         places = store.load()
-        lastReport = scheduler.refresh(places)
+        lastReport = scheduler.refresh(places, force = forceGeofenceRestore)
         render()
         val report = lastReport
         if (report != null && (report.failedIds.isNotEmpty() || report.missingPermission)) {
@@ -635,7 +640,42 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        if (::store.isInitialized) refreshData()
+        registerLocationModeReceiver()
+        if (::store.isInitialized) refreshData(forceGeofenceRestore = true)
+    }
+
+    override fun onPause() {
+        locationModeReceiver?.let { unregisterReceiver(it) }
+        locationModeReceiver = null
+        super.onPause()
+    }
+
+    private fun registerLocationModeReceiver() {
+        if (locationModeReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (MonitoringRestore.shouldRestoreLocationMode(intent.action, locationEnabled(intent))) {
+                    refreshData(forceGeofenceRestore = true)
+                }
+            }
+        }
+        registerReceiver(receiver, IntentFilter(LocationManager.MODE_CHANGED_ACTION))
+        locationModeReceiver = receiver
+    }
+
+    private fun locationEnabled(intent: Intent): Boolean {
+        if (Build.VERSION.SDK_INT >= 30 && intent.hasExtra(LocationManager.EXTRA_LOCATION_ENABLED)) {
+            return intent.getBooleanExtra(LocationManager.EXTRA_LOCATION_ENABLED, true)
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            return getSystemService(LocationManager::class.java).isLocationEnabled
+        }
+        @Suppress("DEPRECATION")
+        return Settings.Secure.getInt(
+            contentResolver,
+            Settings.Secure.LOCATION_MODE,
+            Settings.Secure.LOCATION_MODE_OFF
+        ) != Settings.Secure.LOCATION_MODE_OFF
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
