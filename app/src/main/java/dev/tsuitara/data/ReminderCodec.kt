@@ -17,6 +17,11 @@ object ReminderCodec {
     const val MAX_PLACES = 1000
     const val MAX_MEMOS_PER_PLACE = 100
 
+    private data class ParsedPlace(
+        val place: PlaceReminder,
+        val errors: List<String>
+    )
+
     fun readUtf8Bounded(input: InputStream, maxBytes: Int = MAX_BACKUP_BYTES): String {
         require(maxBytes >= 0) { "maxBytes must be non-negative" }
         val output = ByteArrayOutputStream(minOf(maxBytes, 8192))
@@ -80,10 +85,11 @@ object ReminderCodec {
             }
             try {
                 val parsedPlace = placeFromJson(item, index, nowEpochMs)
-                if (parsedPlace.memos.size > MAX_MEMOS_PER_PLACE) {
+                if (parsedPlace.place.memos.size > MAX_MEMOS_PER_PLACE) {
                     errors.add("place[$index] has too many memos; only the first $MAX_MEMOS_PER_PLACE were imported")
                 }
-                val normalizedPlace = parsedPlace.normalized()
+                errors.addAll(parsedPlace.errors)
+                val normalizedPlace = parsedPlace.place.normalized()
                 if (!normalizedPlace.isValid()) {
                     errors.add("place[$index] has invalid name or coordinates")
                 } else if (seenIds.add(normalizedPlace.id)) {
@@ -150,18 +156,47 @@ object ReminderCodec {
         return json
     }
 
-    private fun placeFromJson(map: Map<*, *>, index: Int, now: Long): PlaceReminder {
+    private fun placeFromJson(map: Map<*, *>, index: Int, now: Long): ParsedPlace {
         val trigger = TriggerKind.fromWire(map.string("trigger"))
             ?: throw IllegalArgumentException("unknown trigger")
         val rawMemos = map.list("memos") ?: emptyList<Any?>()
+        val memoErrors = mutableListOf<String>()
+        val seenMemoIds = mutableSetOf<String>()
         val memos = rawMemos.asSequence().mapIndexedNotNull { memoIndex, raw ->
             val memo = raw as? Map<*, *> ?: return@mapIndexedNotNull null
             val text = memo.string("text").orEmpty()
-            if (text.isBlank()) null else MemoItem(
-                id = memo.string("id") ?: "imported-memo-$index-$memoIndex",
-                text = text,
-                createdAtEpochMs = memo.long("createdAtEpochMs") ?: now
-            )
+            if (text.isBlank()) {
+                null
+            } else {
+                val createdAtEpochMs = if (memo.containsKey("createdAtEpochMs")) {
+                    memo.long("createdAtEpochMs") ?: run {
+                        memoErrors.add(
+                            "place[$index].memo[$memoIndex] has invalid createdAtEpochMs; " +
+                                "expected integer epoch milliseconds, so the memo was not imported"
+                        )
+                        return@mapIndexedNotNull null
+                    }
+                } else {
+                    now
+                }
+                val requestedId = memo.string("id")?.takeIf { it.isNotBlank() }
+                    ?: "imported-memo-$index-$memoIndex"
+                val memoId = if (seenMemoIds.add(requestedId)) {
+                    requestedId
+                } else {
+                    memoErrors.add("place[$index].memo[$memoIndex] has a duplicate id; it was imported as a copy")
+                    var copyId = UUID.randomUUID().toString()
+                    while (!seenMemoIds.add(copyId)) {
+                        copyId = UUID.randomUUID().toString()
+                    }
+                    copyId
+                }
+                MemoItem(
+                    id = memoId,
+                    text = text,
+                    createdAtEpochMs = createdAtEpochMs
+                )
+            }
         }.take(MAX_MEMOS_PER_PLACE + 1).toList()
         val latitude = map.double("latitude") ?: throw IllegalArgumentException("missing latitude")
         val longitude = map.double("longitude") ?: throw IllegalArgumentException("missing longitude")
@@ -176,18 +211,21 @@ object ReminderCodec {
         } else {
             null
         }
-        return PlaceReminder(
-            id = map.string("id")?.takeIf { it.isNotBlank() } ?: "imported-place-$index",
-            name = map.string("name").orEmpty(),
-            latitude = latitude,
-            longitude = longitude,
-            radiusMeters = (map.double("radiusMeters") ?: PlaceReminder.DEFAULT_RADIUS_METERS.toDouble()).toFloat(),
-            trigger = trigger,
-            paused = map.boolean("paused") ?: throw IllegalArgumentException("missing or invalid paused"),
-            memos = memos,
-            createdAtEpochMs = map.long("createdAtEpochMs") ?: now,
-            updatedAtEpochMs = map.long("updatedAtEpochMs") ?: now,
-            lastObservedInside = lastObservedInside
+        return ParsedPlace(
+            place = PlaceReminder(
+                id = map.string("id")?.takeIf { it.isNotBlank() } ?: "imported-place-$index",
+                name = map.string("name").orEmpty(),
+                latitude = latitude,
+                longitude = longitude,
+                radiusMeters = (map.double("radiusMeters") ?: PlaceReminder.DEFAULT_RADIUS_METERS.toDouble()).toFloat(),
+                trigger = trigger,
+                paused = map.boolean("paused") ?: throw IllegalArgumentException("missing or invalid paused"),
+                memos = memos,
+                createdAtEpochMs = map.epochMsOrNow("createdAtEpochMs", now),
+                updatedAtEpochMs = map.epochMsOrNow("updatedAtEpochMs", now),
+                lastObservedInside = lastObservedInside
+            ),
+            errors = memoErrors
         )
     }
 
@@ -218,17 +256,25 @@ object ReminderCodec {
         null
     }
 
+    private fun exactLong(value: Double): Long? =
+        if (value.isFinite()) exactLong(BigDecimal.valueOf(value)) else null
+
     private fun Map<*, *>.string(key: String): String? = this[key] as? String
     private fun Map<*, *>.boolean(key: String): Boolean? = this[key] as? Boolean
     private fun Map<*, *>.list(key: String): List<*>? = this[key] as? List<*>
     private fun Map<*, *>.long(key: String): Long? = when (val value = this[key]) {
         is Long -> value
         is Int -> value.toLong()
-        is Double -> value.toLong()
-        is Float -> value.toLong()
+        is Double -> exactLong(value)
+        is Float -> exactLong(value.toDouble())
         is BigDecimal -> exactLong(value)
         is BigInteger -> exactLong(value)
         else -> null
+    }
+
+    private fun Map<*, *>.epochMsOrNow(key: String, now: Long): Long {
+        if (!containsKey(key)) return now
+        return long(key) ?: throw IllegalArgumentException("invalid $key; expected integer epoch milliseconds")
     }
     private fun Map<*, *>.double(key: String): Double? = when (val value = this[key]) {
         is Double -> value

@@ -140,7 +140,7 @@
 ## 4. 確かめ方
 
 - 全体検証: `./tools/verify.sh`
-  - ロジックテスト（`app/src/test/kotlin/dev/tsuitara/LogicTests.kt` のテスト関数 35 件）を kotlinc でコンパイルして実行
+  - ロジックテスト（`app/src/test/kotlin/dev/tsuitara/LogicTests.kt` のテスト関数 37 件）を kotlinc でコンパイルして実行
   - 全 Kotlin ソースが `platforms/android-35/android.jar` に対してコンパイルできること
   - `aapt2 compile` / `link` によるリソース検証
   - `values` と `values-ja` の文字列キー一致

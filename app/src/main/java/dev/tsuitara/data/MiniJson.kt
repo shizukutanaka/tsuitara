@@ -73,15 +73,15 @@ object MiniJson {
                 '\t' -> out.append("\\t")
                 else -> when {
                     ch < ' ' -> writeUnicodeEscape(out, ch)
-                    ch in '\uD800'..'\uDBFF' -> {
-                        if (index + 1 < value.length && value[index + 1] in '\uDC00'..'\uDFFF') {
+                    Character.isHighSurrogate(ch) -> {
+                        if (index + 1 < value.length && Character.isLowSurrogate(value[index + 1])) {
                             out.append(ch).append(value[index + 1])
                             index++
                         } else {
                             writeUnicodeEscape(out, ch)
                         }
                     }
-                    ch in '\uDC00'..'\uDFFF' -> writeUnicodeEscape(out, ch)
+                    Character.isLowSurrogate(ch) -> writeUnicodeEscape(out, ch)
                     else -> out.append(ch)
                 }
             }

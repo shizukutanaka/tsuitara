@@ -171,6 +171,71 @@ private fun testImportDuplicateAndBlankIds() {
     check(merged.map { it.id }.toSet().size == merged.size, "ids stay unique after merging imported places")
 }
 
+private fun testImportEpochTimestampValidation() {
+    val validPlace = """{"id":"ok","name":"ok","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[]}"""
+    listOf(
+        Triple("createdAtEpochMs", "800.5", "1000"),
+        Triple("updatedAtEpochMs", "800", "9223372036854775808"),
+        Triple("createdAtEpochMs", "\"800\"", "1000"),
+        Triple("updatedAtEpochMs", "800", "null")
+    ).forEach { (field, createdAt, updatedAt) ->
+        val badPlace = """{"id":"bad","name":"bad","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":$createdAt,"updatedAtEpochMs":$updatedAt,"memos":[]}"""
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[$badPlace,$validPlace]}"""
+        val outcome = ReminderCodec.importJson(json, 3000L)
+        check(outcome.places.map { it.id } == listOf("ok"), "invalid place epoch milliseconds reject only the malformed place: $field")
+        check(
+            outcome.errors.any { it.contains("place[0]") && it.contains(field) },
+            "invalid place epoch milliseconds are reported with their field: $field errors=${outcome.errors}"
+        )
+    }
+
+    listOf("900.5", "9223372036854775808", "\"900\"", "null").forEach { memoTime ->
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"p","name":"probe","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[{"id":"bad-memo","text":"bad","createdAtEpochMs":$memoTime},{"id":"good-memo","text":"good","createdAtEpochMs":901}]}]}"""
+        val outcome = ReminderCodec.importJson(json, 3000L)
+        val restored = outcome.places.singleOrNull()
+        check(restored != null, "a memo with invalid epoch milliseconds does not reject its whole place: $memoTime")
+        check(checkNotNull(restored).memos.map { it.id } == listOf("good-memo"), "a memo with invalid epoch milliseconds is not imported with a substituted time: $memoTime")
+        check(
+            outcome.errors.any { it.contains("memo[0]") && it.contains("createdAtEpochMs") },
+            "invalid memo epoch milliseconds are reported with their field: $memoTime errors=${outcome.errors}"
+        )
+    }
+
+    val boundaryJson = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"bounds","name":"bounds","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":-9223372036854775808,"updatedAtEpochMs":9223372036854775807,"memos":[{"id":"memo-bounds","text":"bounds","createdAtEpochMs":9223372036854775807}]}]}"""
+    val boundaryOutcome = ReminderCodec.importJson(boundaryJson, 3000L)
+    check(boundaryOutcome.errors.isEmpty(), "in-range integer epoch milliseconds remain valid: ${boundaryOutcome.errors}")
+    val boundaryPlace = boundaryOutcome.places.single()
+    check(boundaryPlace.createdAtEpochMs == Long.MIN_VALUE, "minimum long timestamp round trip")
+    check(boundaryPlace.updatedAtEpochMs == Long.MAX_VALUE, "maximum long timestamp round trip")
+    check(boundaryPlace.memos.single().createdAtEpochMs == Long.MAX_VALUE, "maximum long memo timestamp round trip")
+}
+
+private fun testImportDuplicateMemoIds() {
+    val duplicate = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"p","name":"probe","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[{"id":"dup-memo","text":"one","createdAtEpochMs":900},{"id":"dup-memo","text":"two","createdAtEpochMs":901}]}]}"""
+    val outcome = ReminderCodec.importJson(duplicate, 3000L)
+    val memos = outcome.places.single().memos
+    check(memos.size == 2, "both memos with a duplicated id are imported")
+    check(memos.map { it.id }.toSet().size == 2, "duplicated memo ids are made unique on import")
+    check(memos.first().id == "dup-memo", "the first memo keeps the shared id")
+    check(memos.map { it.text } == listOf("one", "two"), "no memo is lost to an id collision")
+    check(
+        outcome.errors.any { it.contains("memo[1]") && it.contains("duplicate id") },
+        "a duplicated memo id is reported instead of silently corrupting identity: ${outcome.errors}"
+    )
+
+    val acrossPlaces = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"p1","name":"one","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[{"id":"shared-memo","text":"one","createdAtEpochMs":900}]},{"id":"p2","name":"two","latitude":30,"longitude":40,"trigger":"leave","paused":false,"createdAtEpochMs":801,"updatedAtEpochMs":1001,"memos":[{"id":"shared-memo","text":"two","createdAtEpochMs":901}]}]}"""
+    val acrossOutcome = ReminderCodec.importJson(acrossPlaces, 3000L)
+    val importedMemoIds = acrossOutcome.places.flatMap { place -> place.memos.map { it.id } }
+    check(importedMemoIds == listOf("shared-memo", "shared-memo"), "memo identity remains scoped to its parent place across copied-place backups")
+    check(acrossOutcome.errors.isEmpty(), "same memo ids in different places do not corrupt a copied-place round trip: ${acrossOutcome.errors}")
+
+    val storedOutcome = ReminderCodec.importStoredJson(duplicate, 3000L)
+    check(
+        storedOutcome.places.single().memos.map { it.id }.toSet().size == 2,
+        "stored data reload also resolves duplicate memo ids"
+    )
+}
+
 private fun testImportBounds() {
     val padding = "x".repeat(ReminderCodec.MAX_BACKUP_BYTES)
     val oversized = """{"format":"tsuitara-reminders","version":1,"places":[],"padding":"$padding"}"""
@@ -1040,6 +1105,8 @@ fun main() {
         "Reminder flag round trip" to ::testReminderFlagRoundTrip,
         "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
         "Import duplicate and blank ids" to ::testImportDuplicateAndBlankIds,
+        "Import epoch timestamp validation" to ::testImportEpochTimestampValidation,
+        "Import duplicate memo ids" to ::testImportDuplicateMemoIds,
         "Import bounds" to ::testImportBounds,
         "Memo limit round trip" to ::testMemoLimitRoundTrip,
         "Legacy memo overflow import" to ::testLegacyMemoOverflowImport,
