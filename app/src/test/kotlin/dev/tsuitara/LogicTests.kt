@@ -4,10 +4,12 @@ import android.app.PendingIntent
 import dev.tsuitara.data.AtomicFileWrite
 import dev.tsuitara.data.DistanceMath
 import dev.tsuitara.data.GeofencePlanner
+import dev.tsuitara.data.LocationReference
 import dev.tsuitara.data.MemoItem
 import dev.tsuitara.data.MiniJson
 import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
+import dev.tsuitara.data.RotationFence
 import dev.tsuitara.data.TriggerKind
 import dev.tsuitara.geo.ExitBeginResult
 import dev.tsuitara.geo.ExitConfirmation
@@ -20,6 +22,11 @@ import dev.tsuitara.geo.ProximityRegistrationPort
 import dev.tsuitara.geo.RegisteredSignatureCodec
 import dev.tsuitara.geo.RegisteredSignaturePort
 import dev.tsuitara.geo.TransitionNotificationLimiter
+import dev.tsuitara.geo.TransitionRearmCoordinator
+import dev.tsuitara.geo.TransitionRearmMark
+import dev.tsuitara.geo.TransitionRearmMarkCodec
+import dev.tsuitara.geo.TransitionRearmMarkStore
+import dev.tsuitara.geo.TransitionRearmPolicy
 import dev.tsuitara.geo.TransitionNotificationMark
 import dev.tsuitara.geo.TransitionNotificationMarkCodec
 import dev.tsuitara.geo.TransitionNotificationMarkStore
@@ -530,6 +537,22 @@ private class ProbeProximityRegistrations : ProximityRegistrationPort {
         removals += placeId
     }
 
+    val rotationAdditions = mutableListOf<RotationFence>()
+    var rotationRemovalCount = 0
+        private set
+    var activeRotation: RotationFence? = null
+        private set
+
+    override fun addRotationFence(fence: RotationFence) {
+        activeRotation = fence
+        rotationAdditions += fence
+    }
+
+    override fun removeRotationFence() {
+        activeRotation = null
+        rotationRemovalCount++
+    }
+
     fun clearActiveForReboot() {
         active.clear()
     }
@@ -549,6 +572,16 @@ private class ProbeRegisteredSignatures : RegisteredSignaturePort {
     override fun write(signatures: Map<String, String>, synchronous: Boolean) {
         this.signatures = signatures
         if (synchronous) synchronousWrites += signatures
+    }
+
+    private var rotationSignature: String? = null
+    val synchronousRotationWrites = mutableListOf<String?>()
+
+    override fun readRotationSignature(): String? = rotationSignature
+
+    override fun writeRotationSignature(signature: String?, synchronous: Boolean) {
+        rotationSignature = signature
+        if (synchronous) synchronousRotationWrites += signature
     }
 }
 
@@ -655,6 +688,170 @@ private fun testPlanner() {
     check(plan.overflow.none { it.id == "paused" }, "paused place is not counted as overflow")
     check(plan.monitorable.any { it.id == "p105" }, "newest active place is prioritized")
     check(plan.overflow.any { it.id == "p1" }, "oldest active place overflows first")
+    check(plan.rotationFence == null, "planner without a location reference does not use a rotation slot")
+}
+
+private fun testNearestRotationPlanner() {
+    val reference = LocationReference(35.0, 139.0)
+    val near = samplePlace("near", updated = 1000L).copy(latitude = 35.001, longitude = 139.0)
+    val middle = samplePlace("middle", updated = 3000L).copy(latitude = 35.010, longitude = 139.0)
+    val far = samplePlace("far", updated = 4000L).copy(latitude = 35.100, longitude = 139.0)
+    val places = listOf(far, middle, near)
+
+    val withinLimit = GeofencePlanner.build(places, limit = 3, reference = reference)
+    check(withinLimit.monitorable.map { it.id } == listOf("far", "middle", "near"), "at the monitoring limit the existing recency order is unchanged")
+    check(withinLimit.rotationFence == null, "at the monitoring limit no slot is reserved for rotation")
+
+    val overflowPlan = GeofencePlanner.build(places, limit = 2, reference = reference)
+    check(overflowPlan.monitorable.map { it.id } == listOf("near"), "over the monitoring limit the nearest place is monitored first")
+    check(overflowPlan.overflow.map { it.id } == listOf("middle", "far"), "over the monitoring limit farther places overflow even when they are newer")
+    check(overflowPlan.monitorable.size == 1, "over the monitoring limit one slot is reserved for the rotation fence")
+    val fence = overflowPlan.rotationFence
+    check(fence != null, "over the monitoring limit a rotation fence is planned")
+    check(fence?.centerLatitude == reference.latitude && fence.centerLongitude == reference.longitude, "rotation fence is centred on the reference location")
+    check(fence?.radiusMeters == GeofencePlanner.ROTATION_RADIUS_METERS, "rotation fence uses the internal rotation radius")
+
+    val noReference = GeofencePlanner.build(places, limit = 2)
+    check(noReference.monitorable.map { it.id } == listOf("far", "middle"), "without a location reference overflow keeps the recency fallback")
+    check(noReference.rotationFence == null, "without a location reference no rotation fence is planned")
+
+    val closest = samplePlace("closest", updated = 1L).copy(latitude = 35.001, longitude = 139.0)
+    val defaultCapPlaces = listOf(closest) + (1..100).map { index ->
+        samplePlace("default-cap-$index", updated = 1000L + index).copy(
+            latitude = 35.2 + index * 0.001,
+            longitude = 139.0
+        )
+    }
+    val defaultCapPlan = GeofencePlanner.build(defaultCapPlaces, reference = reference)
+    check(defaultCapPlan.monitorable.size == GeofencePlanner.DEFAULT_LIMIT - 1, "over the default monitoring limit one of the 100 slots is reserved for rotation")
+    check(defaultCapPlan.monitorable.first().id == "closest", "over the default monitoring limit the closest place enters the nearest-first monitor set")
+    check(defaultCapPlan.overflow.size == 2, "101 active places over the default monitoring limit leave two places waiting for rotation")
+    check(defaultCapPlan.rotationFence != null, "the default monitoring limit uses a rotation fence when a location reference exists")
+}
+
+private fun testRotationRegistrationController() {
+    val reference = LocationReference(35.0, 139.0)
+    val places = listOf(
+        samplePlace("rotation-near", updated = 1000L).copy(latitude = 35.001, longitude = 139.0),
+        samplePlace("rotation-middle", updated = 3000L).copy(latitude = 35.010, longitude = 139.0),
+        samplePlace("rotation-far", updated = 4000L).copy(latitude = 35.100, longitude = 139.0)
+    )
+    val proximity = ProbeProximityRegistrations()
+    val signatures = ProbeRegisteredSignatures()
+    val controller = GeofenceRefreshController(proximity, signatures, limit = 2)
+
+    val report = controller.refresh(places, reference = reference)
+    check(report.plan.monitorable.map { it.id } == listOf("rotation-near"), "controller probe setup uses the nearest overflowing place")
+    check(proximity.activeRotation != null, "controller registers the rotation fence when places overflow")
+    check(proximity.rotationAdditions.size == 1, "controller adds the rotation fence once")
+    check(signatures.readRotationSignature() == report.plan.rotationFence?.signature(), "controller records the rotation fence signature")
+
+    controller.refresh(places, reference = reference)
+    check(proximity.rotationAdditions.size == 1, "an unchanged rotation fence is not re-registered")
+
+    val movedReference = LocationReference(36.0, 140.0)
+    controller.refresh(places, reference = movedReference)
+    check(proximity.rotationAdditions.size == 2, "a moved reference location re-registers the rotation fence")
+    check(proximity.activeRotation?.centerLatitude == movedReference.latitude, "the moved rotation fence is centred on the new reference")
+
+    controller.refresh(places.take(2), reference = movedReference)
+    check(proximity.activeRotation == null, "the rotation fence is removed once places no longer overflow")
+}
+
+private fun testIncompleteTaskRearm() {
+    val place = samplePlace("rearm-place")
+    val key = TransitionRearmPolicy.key(place)
+    check(key.contains(place.id), "rearm state is scoped to the place")
+    check(key.contains(place.shapeSignature()), "rearm state is scoped to the place shape")
+
+    val firstEnterAllows = TransitionRearmPolicy.allows(
+        mark = null,
+        hasIncompleteTasks = true,
+        throttleAllows = true
+    )
+    check(firstEnterAllows, "first entry with an incomplete task is allowed by the ordinary throttle path")
+
+    val notifiedWithTasks = TransitionRearmMark(notifiedWithTasks = true)
+    val immediateReentryAllows = TransitionRearmPolicy.allows(
+        mark = notifiedWithTasks,
+        hasIncompleteTasks = true,
+        throttleAllows = false
+    )
+    check(immediateReentryAllows, "an incomplete task re-notifies on re-entry even inside the ordinary suppression window")
+
+    val completedReentryAllows = TransitionRearmPolicy.allows(
+        mark = notifiedWithTasks,
+        hasIncompleteTasks = false,
+        throttleAllows = true
+    )
+    check(!completedReentryAllows, "a completed task does not re-notify on re-entry after its memo lines are removed")
+
+    val notifiedWithoutTasks = TransitionRearmMark(notifiedWithTasks = false)
+    check(
+        TransitionRearmPolicy.allows(notifiedWithoutTasks, hasIncompleteTasks = true, throttleAllows = false),
+        "a task added after a no-task notification is armed on the next entry"
+    )
+    check(
+        TransitionRearmPolicy.allows(notifiedWithoutTasks, hasIncompleteTasks = false, throttleAllows = true),
+        "a place that never had task memos keeps the ordinary no-task notification behavior"
+    )
+
+    listOf(true, false).forEach { hadTasks ->
+        val mark = TransitionRearmMark(hadTasks)
+        check(
+            TransitionRearmMarkCodec.decode(TransitionRearmMarkCodec.encode(mark)) == mark,
+            "rearm mark round trip: $hadTasks"
+        )
+    }
+    check(TransitionRearmMarkCodec.decode("bogus") == null, "invalid rearm marks are rejected")
+}
+
+private fun testIncompleteTaskRearmSequence() {
+    var monotonicNowMs = 1_000_000L
+    val notificationStore = object : TransitionNotificationMarkStore {
+        var marks = emptyMap<String, TransitionNotificationMark>()
+
+        override fun read(): Map<String, TransitionNotificationMark> = marks
+
+        override fun write(marks: Map<String, TransitionNotificationMark>) {
+            this.marks = marks
+        }
+    }
+    val rearmStore = object : TransitionRearmMarkStore {
+        var marks = emptyMap<String, TransitionRearmMark>()
+
+        override fun read(): Map<String, TransitionRearmMark> = marks
+
+        override fun write(marks: Map<String, TransitionRearmMark>) {
+            this.marks = marks
+        }
+    }
+    val limiter = TransitionNotificationLimiter(notificationStore, { monotonicNowMs }, { 7 })
+    val coordinator = TransitionRearmCoordinator(limiter, rearmStore)
+    val place = samplePlace("rearm-sequence")
+
+    check(coordinator.allows(place, entering = true), "first entry with an incomplete task notifies")
+    coordinator.markNotified(place, entering = true)
+    monotonicNowMs += 60_000L
+    check(!limiter.allows(place, entering = true), "ordinary throttling would suppress the immediate re-entry probe")
+    check(coordinator.allows(place, entering = true), "an incomplete task re-notifies on the next entry")
+    coordinator.markNotified(place, entering = true)
+
+    monotonicNowMs += TransitionThrottle.SUPPRESSION_WINDOW_MS + 1L
+    val completed = place.copy(memos = emptyList())
+    check(!coordinator.allows(completed, entering = true), "a completed task does not re-notify even after the ordinary suppression window")
+
+    val neverTasked = samplePlace("never-tasked").copy(memos = emptyList())
+    check(coordinator.allows(neverTasked, entering = true), "a place that never had task memos keeps the ordinary first notification")
+    coordinator.markNotified(neverTasked, entering = true)
+    monotonicNowMs += 60_000L
+    check(!coordinator.allows(neverTasked, entering = true), "a no-task place remains inside the ordinary suppression window")
+
+    val taskAdded = neverTasked.copy(memos = listOf(MemoItem("added-task", "追加した用事", 901L)))
+    check(coordinator.allows(taskAdded, entering = true), "a task added after a no-task notification re-arms the next entry")
+    coordinator.markNotified(taskAdded, entering = true)
+    monotonicNowMs += 60_000L
+    check(coordinator.allows(taskAdded, entering = true), "the added incomplete task re-notifies on its next entry")
 }
 
 private fun testNonFiniteRadiusValidation() {
@@ -1122,6 +1319,10 @@ fun main() {
         "Startup registration reconciliation" to ::testStartupRegistrationReconciliation,
         "RegisteredSignatureCodec" to ::testRegisteredSignatureCodec,
         "GeofencePlanner" to ::testPlanner,
+        "Nearest rotation planner" to ::testNearestRotationPlanner,
+        "Rotation registration controller" to ::testRotationRegistrationController,
+        "Incomplete task rearm" to ::testIncompleteTaskRearm,
+        "Incomplete task rearm sequence" to ::testIncompleteTaskRearmSequence,
         "Non-finite radius validation" to ::testNonFiniteRadiusValidation,
         "Coordinate numeric range validation" to ::testCoordinateNumericRangeValidation,
         "Editable coordinate text" to ::testEditableCoordinateText,

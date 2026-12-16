@@ -14,15 +14,18 @@ class TransitionNotificationState(context: Context) {
             -1
         )
     }
-    private val limiter = TransitionNotificationLimiter(
-        PreferenceTransitionNotificationMarkStore(context, elapsedRealtimeMs, bootCount),
-        elapsedRealtimeMs,
-        bootCount
+    private val coordinator = TransitionRearmCoordinator(
+        TransitionNotificationLimiter(
+            PreferenceTransitionNotificationMarkStore(context, elapsedRealtimeMs, bootCount),
+            elapsedRealtimeMs,
+            bootCount
+        ),
+        PreferenceTransitionRearmMarkStore(context)
     )
 
-    fun allows(place: PlaceReminder, entering: Boolean): Boolean = limiter.allows(place, entering)
+    fun allows(place: PlaceReminder, entering: Boolean): Boolean = coordinator.allows(place, entering)
 
-    fun markNotified(place: PlaceReminder, entering: Boolean) = limiter.markNotified(place, entering)
+    fun markNotified(place: PlaceReminder, entering: Boolean) = coordinator.markNotified(place, entering)
 }
 
 private class PreferenceTransitionNotificationMarkStore(
@@ -61,6 +64,23 @@ private class PreferenceTransitionNotificationMarkStore(
         val editor = prefs.edit().clear()
         marks.forEach { (key, mark) ->
             editor.putString(key, TransitionNotificationMarkCodec.encode(mark))
+        }
+        editor.apply()
+    }
+}
+
+private class PreferenceTransitionRearmMarkStore(context: Context) : TransitionRearmMarkStore {
+    private val prefs = context.getSharedPreferences("transition-rearm-state", Context.MODE_PRIVATE)
+
+    override fun read(): Map<String, TransitionRearmMark> =
+        prefs.all.mapNotNull { (key, value) ->
+            TransitionRearmMarkCodec.decode(value as? String)?.let { key to it }
+        }.toMap()
+
+    override fun write(marks: Map<String, TransitionRearmMark>) {
+        val editor = prefs.edit().clear()
+        marks.forEach { (key, mark) ->
+            editor.putString(key, TransitionRearmMarkCodec.encode(mark))
         }
         editor.apply()
     }

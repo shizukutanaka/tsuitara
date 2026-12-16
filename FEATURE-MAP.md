@@ -72,13 +72,14 @@
 
 | 機能 | 入口・識別子 | 備考 |
 |---|---|---|
-| 監視対象の決定 | `GeofencePlanner.build(places)`（`data/GeofencePlan.kt`） | 停止中を除き、更新の新しい順に上限 100 件までが監視対象、超過分は `overflow` |
-| 登録の差分更新 | `GeofenceScheduler.refresh(places, force)` → `GeofenceRefreshController.refresh(...)` | 場所の署名（緯度・経度・半径・条件）が変わった分だけ登録し直す。署名の保存先は SharedPreferences `geofence-state` のキー `active_signatures`（`RegisteredSignatureCodec`） |
+| 監視対象の決定 | `GeofencePlanner.build(places)`（`data/GeofencePlan.kt`） | 停止中を除く。100 件以下では更新の新しい順に全件が監視対象。100 件超で位置の参照値がある時は近い順に 99 件を監視し、残り 1 枠を再ソート用大円に使う。位置の参照値がない時は更新の新しい順に 100 件。超過分は `overflow` |
+| 登録の差分更新 | `GeofenceScheduler.refresh(places, force)` → `GeofenceRefreshController.refresh(...)` | 場所の署名（緯度・経度・半径・条件）が変わった分だけ登録し直す。署名の保存先は SharedPreferences `geofence-state` のキー `active_signatures`（`RegisteredSignatureCodec`）。再ソート用大円の署名は `rotation_signature` |
 | proximity alert の登録 | `AndroidProximityRegistrationPort.add(place)`（`GeofenceScheduler.kt` 内） → `LocationManager.addProximityAlert(...)` | 有効期限なし（-1）。PendingIntent は `tsuitara://place/<placeId>`、要求コードは `placeId.hashCode()`、フラグは `FLAG_UPDATE_CURRENT or FLAG_MUTABLE`（`ProximityPendingIntentFlags.forBroadcast()`） |
+| 再ソート用大円の登録と受信 | `AndroidProximityRegistrationPort.addRotationFence(...)` → `LocationManager.addProximityAlert(...)`、アクション `GeofenceScheduler.ACTION_ROTATION` | 100 件超で位置の参照値がある時だけ登録する内部監視円（半径 2000m）。離脱時に `ProximityReceiver` が監視計画を作り直し、近い順の登録へ切り替える |
 | 到着・離脱の受信 | `ProximityReceiver.onReceive()`、アクション `GeofenceScheduler.ACTION_PROXIMITY = "dev.tsuitara.action.PROXIMITY"`、追加情報 `EXTRA_PLACE_ID` | 同じ状態の繰り返しは `TransitionObservation.isRepeatedState(...)` で無視し、観測状態を `ReminderStore.updateObservedInside(...)` に記録 |
 | 到着通知 | `NotificationHelper.sendTransition(place, entering = true)` | 即時。タイトル `arrived_title` |
 | 離脱通知（遅延） | `ExitConfirmationState.begin(place)` → `ExitRecheckScheduler.schedule(...)` → `ProximityReceiver` が `ACTION_EXIT_RECHECK = "dev.tsuitara.action.EXIT_RECHECK"` で再確認 | 確認窓 3 分（§3）。窓の内に入り直すと取り消し。再確認は `AlarmManager.setAndAllowWhileIdle`（`ELAPSED_REALTIME_WAKEUP`） |
-| 通知の重複抑制 | `TransitionNotificationLimiter` / `TransitionThrottle`（`TransitionNotificationState.kt`、`TransitionThrottle.kt`） | 同じ場所・同じ遷移・同じ形（座標と半径）の再通知を 5 分間抑制。記録は SharedPreferences `transition-notification-state`、離脱確認用は `exit-confirmation-state` |
+| 通知の重複抑制と再武装 | `TransitionNotificationLimiter` / `TransitionThrottle` / `TransitionRearmCoordinator`（`TransitionNotificationState.kt`、`TransitionThrottle.kt`） | 同じ場所・同じ遷移・同じ形（座標と半径）の再通知を通常は 5 分間抑制。到着通知時にメモ行があった場所では、行が残る限り次の入場で再通知し、その行が無くなった後は再通知しない。メモ行が最初から無い場所は通常の抑制だけ。記録は SharedPreferences `transition-notification-state` と `transition-rearm-state`、離脱確認用は `exit-confirmation-state` |
 | 通知の表示 | `NotificationHelper.show(...)` | チャンネル ID `place-reminders`、重要度 HIGH。本文はメモ全文（無ければ `memo_fallback`）。タップで `MainActivity` を開く |
 | 通知 ID の割り当て | `NotificationKeys` | テスト = 100000、到着 = 200000、離脱 = 300000。タグは場所 ID |
 | 再起動・更新後の監視復元 | `BootReceiver`（Manifest 登録、アクション `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED`） → `MonitoringRestore.shouldRestore(action)` → `GeofenceScheduler.refresh(..., force = true)` | 全件を強制再登録する。位置情報の切替復帰は `MainActivity` が実行中に `LocationManager.MODE_CHANGED_ACTION` を動的購読し、有効化を `MonitoringRestore.shouldRestoreLocationMode(...)` で確認して全件強制再登録する。アプリが居ない間の切替は次回起動時の強制再登録で復元する |
@@ -118,14 +119,15 @@
 |---|---|---|
 | 半径の既定値 | 200m | `PlaceReminder.DEFAULT_RADIUS_METERS` |
 | 半径の範囲 | 50m〜1000m（保存時にこの範囲へ丸める） | `PlaceReminder.MIN_RADIUS_METERS` / `MAX_RADIUS_METERS`。README の看板（50m〜1000m、既定 200m）と一致 |
-| 監視件数の上限 | 100 件（停止中を除き、更新の新しい順） | `GeofencePlanner.DEFAULT_LIMIT`。README の看板（保守的上限 100 件）と一致。超過分は監視対象外になり `limit_warning` で画面表示 |
+| 監視件数の上限 | 100 件（停止中を除く。上限超過時は位置の参照値があれば近い順、なければ更新の新しい順） | `GeofencePlanner.DEFAULT_LIMIT`。README の看板（保守的上限 100 件）と一致。上限超過かつ位置の参照値がある時は 99 件の場所 + 再ソート用大円 1 件に分け、超過分は `limit_warning` で画面表示 |
+| 再ソート用大円の半径 | 2,000m（利用者場所の半径仕様とは別の内部監視円） | `GeofencePlanner.ROTATION_RADIUS_METERS` |
 | 読み込み可能な場所数 | 1000 件（超過分は切り捨ててエラー報告） | `ReminderCodec.MAX_PLACES` |
 | 場所あたりのメモ数 | 100 件 | `ReminderCodec.MAX_MEMOS_PER_PLACE` |
 | 1メモの文字数 | 1024 字（超過分は切り捨て。サロゲートペアは分断しない） | `MemoItem.MAX_MEMO_CHARS` |
 | 場所名の文字数 | 1024 字（入力欄のフィルタと正規化の両方） | `PlaceReminder.MAX_NAME_CHARS` |
 | バックアップ読み込みのサイズ上限 | 1 MiB（1,048,576 バイト）。利用者の読み込み操作にのみ適用 | `ReminderCodec.MAX_BACKUP_BYTES`、`readUtf8Bounded()` |
 | 離脱通知の確認窓 | 180,000ms = 3 分 | `ExitConfirmation.CONFIRM_WINDOW_MS` |
-| 同一遷移の再通知抑制 | 300,000ms = 5 分 | `TransitionThrottle.SUPPRESSION_WINDOW_MS` |
+| 同一遷移の再通知抑制 | 300,000ms = 5 分（到着後にメモ行が残る場所の再入場は再武装で抑制を越える） | `TransitionThrottle.SUPPRESSION_WINDOW_MS` |
 | 最終既知位置を即利用する鮮度 | 120,000ms = 2 分以内 | `MainActivity.addCurrentPlace()` 内のリテラル |
 | 現在地の単発取得の待ち上限 | 9,000ms = 9 秒 | `MainActivity.requestCurrentLocation()` の `postDelayed(..., 9000L)` |
 | 検索結果の表示件数 | 最大 5 件 | `MainActivity.searchPlace()` の `getFromLocationName(query, 5)` |
@@ -140,7 +142,7 @@
 ## 4. 確かめ方
 
 - 全体検証: `./tools/verify.sh`
-  - ロジックテスト（`app/src/test/kotlin/dev/tsuitara/LogicTests.kt` のテスト関数 37 件）を kotlinc でコンパイルして実行
+  - ロジックテスト（`app/src/test/kotlin/dev/tsuitara/LogicTests.kt` のテスト関数 41 件）を kotlinc でコンパイルして実行
   - 全 Kotlin ソースが `platforms/android-35/android.jar` に対してコンパイルできること
   - `aapt2 compile` / `link` によるリソース検証
   - `values` と `values-ja` の文字列キー一致
