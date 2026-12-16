@@ -12,6 +12,13 @@ import dev.tsuitara.data.ReminderStore
 class ProximityReceiver : BroadcastReceiver() {
     @Suppress("DEPRECATION")
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == GeofenceScheduler.ACTION_ROTATION) {
+            val entering = intent.getBooleanExtra(LocationManager.KEY_PROXIMITY_ENTERING, false)
+            if (!entering) {
+                GeofenceScheduler(context).refresh(ReminderStore(context).load())
+            }
+            return
+        }
         if (intent.action == GeofenceScheduler.ACTION_EXIT_RECHECK) {
             handleExitRecheck(context, intent)
             return

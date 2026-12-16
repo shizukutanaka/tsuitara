@@ -86,3 +86,61 @@ class TransitionNotificationLimiter(
         return active
     }
 }
+
+data class TransitionRearmMark(
+    val notifiedWithTasks: Boolean
+)
+
+object TransitionRearmMarkCodec {
+    fun encode(mark: TransitionRearmMark): String = if (mark.notifiedWithTasks) "1" else "0"
+
+    fun decode(value: String?): TransitionRearmMark? = when (value) {
+        "1" -> TransitionRearmMark(notifiedWithTasks = true)
+        "0" -> TransitionRearmMark(notifiedWithTasks = false)
+        else -> null
+    }
+}
+
+interface TransitionRearmMarkStore {
+    fun read(): Map<String, TransitionRearmMark>
+    fun write(marks: Map<String, TransitionRearmMark>)
+}
+
+class TransitionRearmCoordinator(
+    private val limiter: TransitionNotificationLimiter,
+    private val store: TransitionRearmMarkStore
+) {
+    fun allows(place: PlaceReminder, entering: Boolean): Boolean {
+        val throttleAllows = limiter.allows(place, entering)
+        if (!entering) return throttleAllows
+        return TransitionRearmPolicy.allows(
+            store.read()[TransitionRearmPolicy.key(place)],
+            place.memos.isNotEmpty(),
+            throttleAllows
+        )
+    }
+
+    fun markNotified(place: PlaceReminder, entering: Boolean) {
+        limiter.markNotified(place, entering)
+        if (!entering) return
+        val key = TransitionRearmPolicy.key(place)
+        store.write(
+            store.read() + (key to TransitionRearmMark(place.memos.isNotEmpty()))
+        )
+    }
+}
+
+object TransitionRearmPolicy {
+    fun key(place: PlaceReminder): String =
+        "rearm:v1:" + place.shapeSignature() + ":" + place.id
+
+    fun allows(
+        mark: TransitionRearmMark?,
+        hasIncompleteTasks: Boolean,
+        throttleAllows: Boolean
+    ): Boolean {
+        if (hasIncompleteTasks) return mark != null || throttleAllows
+        if (mark?.notifiedWithTasks == true) return false
+        return throttleAllows
+    }
+}
