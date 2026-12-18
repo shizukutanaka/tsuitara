@@ -163,8 +163,16 @@ object ReminderCodec {
         val memoErrors = mutableListOf<String>()
         val seenMemoIds = mutableSetOf<String>()
         val memos = rawMemos.asSequence().mapIndexedNotNull { memoIndex, raw ->
-            val memo = raw as? Map<*, *> ?: return@mapIndexedNotNull null
-            val text = memo.string("text").orEmpty()
+            val memo = raw as? Map<*, *>
+            if (memo == null) {
+                memoErrors.add("place[$index].memo[$memoIndex] is not an object; it was not imported")
+                return@mapIndexedNotNull null
+            }
+            val text = memo.string("text")
+            if (text == null) {
+                memoErrors.add("place[$index].memo[$memoIndex] has missing or invalid text; it was not imported")
+                return@mapIndexedNotNull null
+            }
             if (text.isBlank()) {
                 null
             } else {

@@ -243,6 +243,26 @@ private fun testImportDuplicateMemoIds() {
     )
 }
 
+private fun testImportMalformedMemoEntries() {
+    val json = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"p","name":"probe","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[{"id":"good-memo","text":"good","createdAtEpochMs":900},"broken",7,null,{"id":"number-text","text":9,"createdAtEpochMs":901},{"id":"missing-text","createdAtEpochMs":902}]}]}"""
+    val outcome = ReminderCodec.importJson(json, 3000L)
+    val restored = outcome.places.singleOrNull()
+    check(restored != null, "malformed memo entries must not reject their whole place")
+    check(checkNotNull(restored).memos.map { it.id } == listOf("good-memo"), "malformed memo entries are skipped without losing valid sibling memos")
+    (1..5).forEach { memoIndex ->
+        check(
+            outcome.errors.any { it.contains("memo[$memoIndex]") },
+            "malformed memo entry $memoIndex is reported instead of silently vanishing: ${outcome.errors}"
+        )
+    }
+
+    val storedOutcome = ReminderCodec.importStoredJson(json, 3000L)
+    check(
+        storedOutcome.errors.any { it.contains("memo[1]") },
+        "stored data reload reports malformed memo entries through the same validation path"
+    )
+}
+
 private fun testImportBounds() {
     val padding = "x".repeat(ReminderCodec.MAX_BACKUP_BYTES)
     val oversized = """{"format":"tsuitara-reminders","version":1,"places":[],"padding":"$padding"}"""
@@ -1304,6 +1324,7 @@ fun main() {
         "Import duplicate and blank ids" to ::testImportDuplicateAndBlankIds,
         "Import epoch timestamp validation" to ::testImportEpochTimestampValidation,
         "Import duplicate memo ids" to ::testImportDuplicateMemoIds,
+        "Import malformed memo entries" to ::testImportMalformedMemoEntries,
         "Import bounds" to ::testImportBounds,
         "Memo limit round trip" to ::testMemoLimitRoundTrip,
         "Legacy memo overflow import" to ::testLegacyMemoOverflowImport,
