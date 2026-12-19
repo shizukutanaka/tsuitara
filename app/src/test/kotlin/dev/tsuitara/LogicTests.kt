@@ -311,6 +311,54 @@ private fun testImportPlaceTypeConfusion() {
     check(missingOutcome.places.single().radiusMeters == PlaceReminder.DEFAULT_RADIUS_METERS, "absent radius keeps the existing default compatibility behavior")
 }
 
+private fun testImportTypeConfusedIds() {
+    val validPlace = """{"id":"ok","name":"ok","latitude":30,"longitude":40,"radiusMeters":300,"trigger":"leave","paused":false,"createdAtEpochMs":801,"updatedAtEpochMs":1001,"memos":[{"id":"valid-sibling","text":"valid sibling","createdAtEpochMs":902}]}"""
+    listOf(
+        "number" to """"id":7""",
+        "object" to """"id":{}""",
+        "array" to """"id":[]""",
+        "boolean" to """"id":true""",
+        "null" to """"id":null"""
+    ).forEach { (label, idField) ->
+        val brokenPlace = """{$idField,"name":"broken","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[]}"""
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[$brokenPlace,$validPlace]}"""
+        val outcome = ReminderCodec.importJson(json, 3000L)
+        check(outcome.places.size == 2, "a type-confused place id does not discard the otherwise valid place: $label")
+        check(
+            outcome.errors.any { it.contains("place[0]") && it.contains("id") },
+            "a type-confused place id is reported instead of silently replaced: $label errors=${outcome.errors}"
+        )
+        val storedOutcome = ReminderCodec.importStoredJson(json, 3000L)
+        check(storedOutcome.places.size == 2, "stored data reload keeps the valid place despite a type-confused id: $label")
+        check(storedOutcome.errors.any { it.contains("place[0]") && it.contains("id") }, "stored data reload reports a type-confused place id: $label")
+    }
+
+    listOf(
+        "number" to """"id":7""",
+        "object" to """"id":{}""",
+        "array" to """"id":[]""",
+        "boolean" to """"id":true""",
+        "null" to """"id":null"""
+    ).forEach { (label, idField) ->
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"p","name":"probe","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[{$idField,"text":"bad id memo","createdAtEpochMs":900},{"id":"good-memo","text":"good","createdAtEpochMs":901}]}]}"""
+        val outcome = ReminderCodec.importJson(json, 3000L)
+        val restored = outcome.places.singleOrNull()
+        check(restored != null, "a type-confused memo id does not reject its whole place: $label")
+        check(checkNotNull(restored).memos.map { it.text } == listOf("bad id memo", "good"), "a type-confused memo id does not discard memo text: $label")
+        check(
+            outcome.errors.any { it.contains("memo[0]") && it.contains("id") },
+            "a type-confused memo id is reported instead of silently replaced: $label errors=${outcome.errors}"
+        )
+    }
+
+    val compatible = """{"format":"tsuitara-reminders","version":1,"places":[{"name":"compatible","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"memos":[{"text":"compatible memo"}]},{"id":"","name":"blank id","latitude":30,"longitude":40,"trigger":"leave","paused":false,"memos":[{"id":"","text":"blank memo id"}]}]}"""
+    val compatibleOutcome = ReminderCodec.importJson(compatible, 3000L)
+    check(compatibleOutcome.errors.isEmpty(), "absent and blank ids keep the existing replacement behavior without errors: ${compatibleOutcome.errors}")
+    check(compatibleOutcome.places.size == 2, "compatible id forms still import both places")
+    check(compatibleOutcome.places.all { it.id.isNotBlank() }, "compatible place ids are still replaced")
+    check(compatibleOutcome.places.flatMap { it.memos }.all { it.id.isNotBlank() }, "compatible memo ids are still replaced")
+}
+
 private fun testImportBounds() {
     val padding = "x".repeat(ReminderCodec.MAX_BACKUP_BYTES)
     val oversized = """{"format":"tsuitara-reminders","version":1,"places":[],"padding":"$padding"}"""
@@ -1341,6 +1389,34 @@ private fun testNameLengthRoundTrip() {
     check(truncated == "a".repeat(maxNameChars - 1), "name length cap does not leave a split surrogate pair")
 }
 
+private fun testGeocoderCoordinateValidation() {
+    val reference = DistanceMath.locationReferenceOrNull(35.681236, 139.767125)
+    check(reference != null, "valid geocoder coordinates remain usable")
+    checkClose(35.681236, checkNotNull(reference).latitude, 0.0000001, "valid geocoder latitude round trip")
+    checkClose(139.767125, reference.longitude, 0.0000001, "valid geocoder longitude round trip")
+
+    listOf(
+        null to 139.0,
+        35.0 to null,
+        null to null,
+        Double.NaN to 139.0,
+        35.0 to Double.NaN,
+        Double.POSITIVE_INFINITY to 139.0,
+        35.0 to Double.NEGATIVE_INFINITY,
+        90.00000000000001 to 139.0,
+        35.0 to -180.0000001
+    ).forEach { (latitude, longitude) ->
+        check(
+            DistanceMath.locationReferenceOrNull(latitude, longitude) == null,
+            "missing or invalid geocoder coordinates are rejected before use: $latitude/$longitude"
+        )
+    }
+    check(
+        DistanceMath.locationReferenceOrNull(90.0, 180.0) != null,
+        "boundary geocoder coordinates remain usable"
+    )
+}
+
 private fun testDistanceAndNormalization() {
     val oneDegreeLatitude = DistanceMath.haversineMeters(0.0, 0.0, 1.0, 0.0)
     checkClose(111195.0, oneDegreeLatitude, 500.0, "haversine one degree latitude")
@@ -1400,6 +1476,8 @@ fun main() {
         "Import duplicate and blank ids" to ::testImportDuplicateAndBlankIds,
         "Import epoch timestamp validation" to ::testImportEpochTimestampValidation,
         "Import duplicate memo ids" to ::testImportDuplicateMemoIds,
+        "Import type-confused ids" to ::testImportTypeConfusedIds,
+        "Geocoder coordinate validation" to ::testGeocoderCoordinateValidation,
         "Import malformed memo entries" to ::testImportMalformedMemoEntries,
         "Import place type confusion" to ::testImportPlaceTypeConfusion,
         "Import bounds" to ::testImportBounds,

@@ -41,6 +41,7 @@
     <string name="search_privacy_note">Search terms are handled by the Android system geocoder, whose provider may use network access outside this app. Saved places, coordinates, and memos are never sent by Tsuitara.</string>
     <string name="searching">Searching with the Android system geocoder…</string>
     <string name="search_none">No matching place was found.</string>
+    <string name="search_unusable">Search results without valid coordinates cannot be used.</string>
     <string name="search_error">Search failed. The system geocoder may be unavailable.</string>
     <string name="choose_result">Choose a result</string>
     <string name="pin_title">Move the chart under the centre pin</string>

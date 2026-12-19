@@ -371,26 +371,49 @@ class MainActivity : Activity() {
     private fun searchPlace(query: String) {
         toast(R.string.searching)
         Thread {
+            var searchFailed = false
             val result = try {
-                if (!Geocoder.isPresent()) null else Geocoder(this).getFromLocationName(query, 5)
+                if (!Geocoder.isPresent()) {
+                    searchFailed = true
+                    null
+                } else {
+                    Geocoder(this).getFromLocationName(query, 5)
+                }
             } catch (_: Exception) {
+                searchFailed = true
                 null
             }
             runOnUiThread {
+                if (searchFailed) {
+                    toast(R.string.search_error)
+                    return@runOnUiThread
+                }
                 if (result.isNullOrEmpty()) {
                     toast(R.string.search_none)
                     return@runOnUiThread
                 }
-                val labels = result.map { address ->
+                val usableResults = result.mapNotNull { address ->
+                    val coordinates = DistanceMath.locationReferenceOrNull(
+                        if (address.hasLatitude()) address.latitude else null,
+                        if (address.hasLongitude()) address.longitude else null
+                    ) ?: return@mapNotNull null
+                    address to coordinates
+                }
+                if (usableResults.isEmpty()) {
+                    toast(R.string.search_unusable)
+                    return@runOnUiThread
+                }
+                if (usableResults.size != result.size) toast(R.string.search_unusable)
+                val labels = usableResults.map { (address, coordinates) ->
                     address.getAddressLine(0)
                         ?: address.featureName
-                        ?: "${formatCoordinate(address.latitude)}, ${formatCoordinate(address.longitude)}"
+                        ?: "${formatCoordinate(coordinates.latitude)}, ${formatCoordinate(coordinates.longitude)}"
                 }.toTypedArray()
                 AlertDialog.Builder(this)
                     .setTitle(R.string.choose_result)
                     .setItems(labels) { _, which ->
-                        val address = result[which]
-                        showPlaceEditor(null, address.latitude, address.longitude)
+                        val coordinates = usableResults[which].second
+                        showPlaceEditor(null, coordinates.latitude, coordinates.longitude)
                     }
                     .setNegativeButton(R.string.cancel, null)
                     .show()

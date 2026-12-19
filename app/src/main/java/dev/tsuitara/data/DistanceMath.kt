@@ -25,6 +25,12 @@ object DistanceMath {
     fun validLatitude(value: Double): Boolean = value in -90.0..90.0
     fun validLongitude(value: Double): Boolean = value in -180.0..180.0
 
+    fun locationReferenceOrNull(latitude: Double?, longitude: Double?): LocationReference? {
+        if (latitude == null || longitude == null) return null
+        if (!validLatitude(latitude) || !validLongitude(longitude)) return null
+        return LocationReference(latitude, longitude)
+    }
+
     fun parseLatitudeInput(text: String): Double? = parseCoordinateInput(text, MIN_LATITUDE, MAX_LATITUDE)
     fun parseLongitudeInput(text: String): Double? = parseCoordinateInput(text, MIN_LONGITUDE, MAX_LONGITUDE)
 

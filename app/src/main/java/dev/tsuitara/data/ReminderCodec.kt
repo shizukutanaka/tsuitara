@@ -178,17 +178,17 @@ object ReminderCodec {
         } else {
             emptyList<Any?>()
         }
-        val memoErrors = mutableListOf<String>()
+        val entryErrors = mutableListOf<String>()
         val seenMemoIds = mutableSetOf<String>()
         val memos = rawMemos.asSequence().mapIndexedNotNull { memoIndex, raw ->
             val memo = raw as? Map<*, *>
             if (memo == null) {
-                memoErrors.add("place[$index].memo[$memoIndex] is not an object; it was not imported")
+                entryErrors.add("place[$index].memo[$memoIndex] is not an object; it was not imported")
                 return@mapIndexedNotNull null
             }
             val text = memo.string("text")
             if (text == null) {
-                memoErrors.add("place[$index].memo[$memoIndex] has missing or invalid text; it was not imported")
+                entryErrors.add("place[$index].memo[$memoIndex] has missing or invalid text; it was not imported")
                 return@mapIndexedNotNull null
             }
             if (text.isBlank()) {
@@ -196,7 +196,7 @@ object ReminderCodec {
             } else {
                 val createdAtEpochMs = if (memo.containsKey("createdAtEpochMs")) {
                     memo.long("createdAtEpochMs") ?: run {
-                        memoErrors.add(
+                        entryErrors.add(
                             "place[$index].memo[$memoIndex] has invalid createdAtEpochMs; " +
                                 "expected integer epoch milliseconds, so the memo was not imported"
                         )
@@ -205,12 +205,18 @@ object ReminderCodec {
                 } else {
                     now
                 }
+                if (memo.containsKey("id") && memo["id"] !is String) {
+                    entryErrors.add(
+                        "place[$index].memo[$memoIndex] has invalid id; expected a string, " +
+                            "so a replacement id was generated"
+                    )
+                }
                 val requestedId = memo.string("id")?.takeIf { it.isNotBlank() }
                     ?: "imported-memo-$index-$memoIndex"
                 val memoId = if (seenMemoIds.add(requestedId)) {
                     requestedId
                 } else {
-                    memoErrors.add("place[$index].memo[$memoIndex] has a duplicate id; it was imported as a copy")
+                    entryErrors.add("place[$index].memo[$memoIndex] has a duplicate id; it was imported as a copy")
                     var copyId = UUID.randomUUID().toString()
                     while (!seenMemoIds.add(copyId)) {
                         copyId = UUID.randomUUID().toString()
@@ -242,6 +248,9 @@ object ReminderCodec {
         } else {
             PlaceReminder.DEFAULT_RADIUS_METERS.toDouble()
         }
+        if (map.containsKey("id") && map["id"] !is String) {
+            entryErrors.add("place[$index] has invalid id; expected a string, so a replacement id was generated")
+        }
         return ParsedPlace(
             place = PlaceReminder(
                 id = map.string("id")?.takeIf { it.isNotBlank() } ?: "imported-place-$index",
@@ -256,7 +265,7 @@ object ReminderCodec {
                 updatedAtEpochMs = map.epochMsOrNow("updatedAtEpochMs", now),
                 lastObservedInside = lastObservedInside
             ),
-            errors = memoErrors
+            errors = entryErrors
         )
     }
 

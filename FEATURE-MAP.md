@@ -18,7 +18,7 @@
 | 状態表示 | 画面上部のステータス行 | `statusView`（`MainActivity` のフィールド） | 監視上限超過時は `limit_warning`、背景位置情報が未許可なら `background_missing`、それ以外は `privacy_note` |
 | 場所を現在地から追加 | ボタン「現在地から追加」 | `R.string.add_current` → `addCurrentPlace()` | 最終既知位置が2分以内なら即編集画面。それ以外は単発取得（`requestCurrentLocation()`、9秒でタイムアウト表示） |
 | 場所をピンで追加 | ボタン「ピンで追加」 | `R.string.add_pin` → `showPinChooser()` | オフライン模式図ダイアログ（§1.2） |
-| 場所を検索で追加 | ボタン「検索で追加」 | `R.string.add_search` → `showSearchDialog()` → `searchPlace(query)` | Android システムジオコーダー。結果は最大5件から選択（`choose_result`） |
+| 場所を検索で追加 | ボタン「検索で追加」 | `R.string.add_search` → `showSearchDialog()` → `searchPlace(query)` | Android システムジオコーダー。結果は最大5件から選択（`choose_result`）。ジオコーダーが無い・例外の時は `search_error`、座標が未設定または範囲外の結果は `search_unusable` を表示して選択肢から外す |
 | JSON 書き出し | ボタン「書き出し」 | `R.string.export_json` → `startExport()` | SAF `ACTION_CREATE_DOCUMENT`、既定ファイル名 `tsuitara-backup.json`、要求コード `REQUEST_EXPORT = 41` |
 | JSON 読み込み | ボタン「読み込み」 | `R.string.import_json` → `startImport()` | SAF `ACTION_OPEN_DOCUMENT`、要求コード `REQUEST_IMPORT = 42`。結果は `import_result`（件数とエラー数）で表示 |
 | 保存データの読み込みエラー表示 | 起動・再表示時の自動表示 | `ReminderStore.lastLoadErrors`、`R.string.load_warning` | 読み込み問題が前回表示分と変わった時だけトースト |
@@ -136,13 +136,13 @@
 | ピン模式図の拡大縮小範囲 | 緯度スパン 0.001〜90 | `OfflinePinView.zoom()` |
 | 通知 ID | テスト 100000 / 到着 200000 / 離脱 300000 | `NotificationKeys` |
 | 保存ファイル | 内部ストレージ `tsuitara-reminders.json` | `ReminderStore` |
-| 文字列リソースのキー数 | 基本 70 キー。日本語（values-ja）も 70 キーで一致を検証が固定 | `app/src/main/res/values/strings.xml`（実測） |
-| 言語リソース | 基本 + 19 ロケール（ar, zh-Hans, zh-Hant, de, es, fr, hi, in, it, ja, ko, nl, pl, pt, ru, th, tr, uk, vi） | `app/src/main/res/values-*`（実測）。README の「8言語」は古い記述で、実態と異なる。なお日本語以外の18ロケールは 69 キーで、`load_warning` のみ未訳（基本の英語にフォールバックする） |
+| 文字列リソースのキー数 | 基本 71 キー。日本語（values-ja）も 71 キーで一致を検証が固定 | `app/src/main/res/values/strings.xml`（実測） |
+| 言語リソース | 基本 + 19 ロケール（ar, zh-Hans, zh-Hant, de, es, fr, hi, in, it, ja, ko, nl, pl, pt, ru, th, tr, uk, vi） | `app/src/main/res/values-*`（実測）。README の「基本リソースに加えて19ロケール」と一致。なお日本語以外の18ロケールは 69 キーで、`load_warning` と `search_unusable` は未訳（基本の英語にフォールバックする） |
 
 ## 4. 確かめ方
 
 - 全体検証: `./tools/verify.sh`
-  - ロジックテスト（`app/src/test/kotlin/dev/tsuitara/LogicTests.kt` のテスト関数 44 件）を kotlinc でコンパイルして実行
+  - ロジックテスト（`app/src/test/kotlin/dev/tsuitara/LogicTests.kt` のテスト関数 46 件）を kotlinc でコンパイルして実行
   - 全 Kotlin ソースが `platforms/android-35/android.jar` に対してコンパイルできること
   - `aapt2 compile` / `link` によるリソース検証
   - `values` と `values-ja` の文字列キー一致

@@ -41,6 +41,7 @@
     <string name="search_privacy_note">検索語はAndroidシステムのジオコーダーで処理され、その提供者はアプリの外でネットワークを使う場合があります。保存済みの場所・座標・メモがTsuitaraから送信されることはありません。</string>
     <string name="searching">Androidシステムのジオコーダーで検索しています…</string>
     <string name="search_none">一致する場所が見つかりませんでした。</string>
+    <string name="search_unusable">有効な座標を持たない検索結果は使えません。</string>
     <string name="search_error">検索に失敗しました。システムのジオコーダーが使えない可能性があります。</string>
     <string name="choose_result">結果を選択</string>
     <string name="pin_title">中央ピンの下に図を動かしてください</string>
