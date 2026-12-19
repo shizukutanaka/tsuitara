@@ -4,6 +4,9 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.math.BigDecimal
 import java.math.BigInteger
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
 import java.util.UUID
 
 data class ImportOutcome(
@@ -35,7 +38,18 @@ object ReminderCodec {
             if (read < 0) break
             output.write(buffer, 0, read)
         }
-        return String(output.toByteArray(), Charsets.UTF_8)
+        return decodeUtf8Strict(output.toByteArray())
+    }
+
+    fun decodeUtf8Strict(bytes: ByteArray): String {
+        val decoder = Charsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        return try {
+            decoder.decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (error: CharacterCodingException) {
+            throw IllegalArgumentException("input is not valid UTF-8", error)
+        }
     }
 
     fun exportJson(places: List<PlaceReminder>, exportedAtEpochMs: Long): String {

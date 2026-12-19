@@ -420,6 +420,34 @@ private fun testUnicodeEscapeRoundTrip() {
     )
 }
 
+private fun testMalformedUtf8BackupRejected() {
+    val json = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"p","name":"probe","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"memos":[{"id":"m","text":"café","createdAtEpochMs":900}]}]}"""
+    val bytes = json.toByteArray(Charsets.UTF_8)
+    val leadIndex = bytes.indexOfFirst { it == 0xC3.toByte() }
+    check(leadIndex >= 0 && bytes[leadIndex + 1] == 0xA9.toByte(), "probe backup contains a two-byte UTF-8 sequence")
+    val corrupted = bytes.copyOf()
+    corrupted[leadIndex + 1] = 'X'.code.toByte()
+
+    var rejected = false
+    try {
+        ReminderCodec.readUtf8Bounded(ByteArrayInputStream(corrupted))
+    } catch (_: IllegalArgumentException) {
+        rejected = true
+    }
+    check(rejected, "malformed UTF-8 is rejected instead of silently rewriting memo text")
+
+    var storedDecodeRejected = false
+    try {
+        ReminderCodec.decodeUtf8Strict(corrupted)
+    } catch (_: IllegalArgumentException) {
+        storedDecodeRejected = true
+    }
+    check(storedDecodeRejected, "the stored-data decoder rejects malformed UTF-8")
+
+    val decoded = ReminderCodec.readUtf8Bounded(ByteArrayInputStream(bytes))
+    check(decoded == json, "valid UTF-8 backup bytes remain readable")
+}
+
 private fun testRestoredTransitionObservation() {
     listOf(true, false).forEach { inside ->
         val stored = samplePlace().copy(lastObservedInside = inside)
@@ -1332,6 +1360,7 @@ fun main() {
         "Memo whitespace round trip" to ::testMemoWhitespaceRoundTrip,
         "Stored reminder size boundary" to ::testStoredReminderSizeBoundary,
         "Unicode escape round trip" to ::testUnicodeEscapeRoundTrip,
+        "Malformed UTF-8 backup rejection" to ::testMalformedUtf8BackupRejected,
         "Restored transition observation" to ::testRestoredTransitionObservation,
         "Merged legacy observation state" to ::testMergedLegacyObservationState,
         "Pause invalidates transition observation" to ::testPauseInvalidatesTransitionObservation,

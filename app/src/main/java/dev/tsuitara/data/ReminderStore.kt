@@ -27,7 +27,7 @@ class ReminderStore(context: Context) {
             return emptyList()
         }
         return try {
-            val outcome = ReminderCodec.importStoredJson(file.readText(Charsets.UTF_8))
+            val outcome = ReminderCodec.importStoredJson(ReminderCodec.decodeUtf8Strict(file.readBytes()))
             lastLoadErrors = outcome.errors
             outcome.places
         } catch (error: Exception) {
