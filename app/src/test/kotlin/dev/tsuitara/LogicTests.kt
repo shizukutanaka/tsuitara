@@ -263,6 +263,54 @@ private fun testImportMalformedMemoEntries() {
     )
 }
 
+private fun testImportPlaceTypeConfusion() {
+    val validPlace = """{"id":"ok","name":"ok","latitude":30,"longitude":40,"radiusMeters":300,"trigger":"leave","paused":false,"createdAtEpochMs":801,"updatedAtEpochMs":1001,"memos":[{"id":"valid-sibling","text":"valid sibling","createdAtEpochMs":902}]}"""
+    listOf(
+        "string" to """"memos":"broken", "radiusMeters":200""",
+        "object" to """"memos":{}, "radiusMeters":200""",
+        "number" to """"memos":1, "radiusMeters":200""",
+        "null" to """"memos":null, "radiusMeters":200"""
+    ).forEach { (label, fields) ->
+        val brokenPlace = """{"id":"broken","name":"broken","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,$fields}"""
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[$brokenPlace,$validPlace]}"""
+        val outcome = ReminderCodec.importJson(json, 3000L)
+        check(outcome.places.map { it.id } == listOf("ok"), "a non-array memos container rejects only the malformed place: $label")
+        check(
+            outcome.errors.any { it.contains("place[0]") && it.contains("memos") },
+            "a non-array memos container is reported with its field: $label errors=${outcome.errors}"
+        )
+        val storedOutcome = ReminderCodec.importStoredJson(json, 3000L)
+        check(storedOutcome.places.map { it.id } == listOf("ok"), "stored data reload also rejects a non-array memos container: $label")
+        check(storedOutcome.errors.any { it.contains("memos") }, "stored data reload reports a non-array memos container: $label")
+    }
+
+    listOf(
+        "string" to """"radiusMeters":"broken"""",
+        "object" to """"radiusMeters":{}""",
+        "array" to """"radiusMeters":[]""",
+        "boolean" to """"radiusMeters":true""",
+        "null" to """"radiusMeters":null"""
+    ).forEach { (label, radiusField) ->
+        val brokenPlace = """{"id":"broken","name":"broken","latitude":10,"longitude":20,$radiusField,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[{"id":"memo","text":"memo","createdAtEpochMs":900}]}"""
+        val json = """{"format":"tsuitara-reminders","version":1,"places":[$brokenPlace,$validPlace]}"""
+        val outcome = ReminderCodec.importJson(json, 3000L)
+        check(outcome.places.map { it.id } == listOf("ok"), "a non-numeric radius rejects only the malformed place: $label")
+        check(
+            outcome.errors.any { it.contains("place[0]") && it.contains("radiusMeters") },
+            "a non-numeric radius is reported with its field: $label errors=${outcome.errors}"
+        )
+        val storedOutcome = ReminderCodec.importStoredJson(json, 3000L)
+        check(storedOutcome.places.map { it.id } == listOf("ok"), "stored data reload also rejects a non-numeric radius: $label")
+        check(storedOutcome.errors.any { it.contains("radiusMeters") }, "stored data reload reports a non-numeric radius: $label")
+    }
+
+    val missing = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"missing","name":"missing","latitude":10,"longitude":20,"trigger":"arrive","paused":false}]}"""
+    val missingOutcome = ReminderCodec.importJson(missing, 3000L)
+    check(missingOutcome.errors.isEmpty(), "absent memos and radius fields remain outside the type-confusion rejection: ${missingOutcome.errors}")
+    check(missingOutcome.places.single().memos.isEmpty(), "absent memos keep the existing empty-list compatibility behavior")
+    check(missingOutcome.places.single().radiusMeters == PlaceReminder.DEFAULT_RADIUS_METERS, "absent radius keeps the existing default compatibility behavior")
+}
+
 private fun testImportBounds() {
     val padding = "x".repeat(ReminderCodec.MAX_BACKUP_BYTES)
     val oversized = """{"format":"tsuitara-reminders","version":1,"places":[],"padding":"$padding"}"""
@@ -1353,6 +1401,7 @@ fun main() {
         "Import epoch timestamp validation" to ::testImportEpochTimestampValidation,
         "Import duplicate memo ids" to ::testImportDuplicateMemoIds,
         "Import malformed memo entries" to ::testImportMalformedMemoEntries,
+        "Import place type confusion" to ::testImportPlaceTypeConfusion,
         "Import bounds" to ::testImportBounds,
         "Memo limit round trip" to ::testMemoLimitRoundTrip,
         "Legacy memo overflow import" to ::testLegacyMemoOverflowImport,

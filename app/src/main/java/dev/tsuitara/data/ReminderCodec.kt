@@ -173,7 +173,11 @@ object ReminderCodec {
     private fun placeFromJson(map: Map<*, *>, index: Int, now: Long): ParsedPlace {
         val trigger = TriggerKind.fromWire(map.string("trigger"))
             ?: throw IllegalArgumentException("unknown trigger")
-        val rawMemos = map.list("memos") ?: emptyList<Any?>()
+        val rawMemos = if (map.containsKey("memos")) {
+            map.list("memos") ?: throw IllegalArgumentException("invalid memos; expected an array")
+        } else {
+            emptyList<Any?>()
+        }
         val memoErrors = mutableListOf<String>()
         val seenMemoIds = mutableSetOf<String>()
         val memos = rawMemos.asSequence().mapIndexedNotNull { memoIndex, raw ->
@@ -233,13 +237,18 @@ object ReminderCodec {
         } else {
             null
         }
+        val radiusMeters = if (map.containsKey("radiusMeters")) {
+            map.double("radiusMeters") ?: throw IllegalArgumentException("invalid radiusMeters; expected a number")
+        } else {
+            PlaceReminder.DEFAULT_RADIUS_METERS.toDouble()
+        }
         return ParsedPlace(
             place = PlaceReminder(
                 id = map.string("id")?.takeIf { it.isNotBlank() } ?: "imported-place-$index",
                 name = map.string("name").orEmpty(),
                 latitude = latitude,
                 longitude = longitude,
-                radiusMeters = (map.double("radiusMeters") ?: PlaceReminder.DEFAULT_RADIUS_METERS.toDouble()).toFloat(),
+                radiusMeters = radiusMeters.toFloat(),
                 trigger = trigger,
                 paused = map.boolean("paused") ?: throw IllegalArgumentException("missing or invalid paused"),
                 memos = memos,
