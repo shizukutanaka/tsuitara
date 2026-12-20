@@ -33,6 +33,8 @@ import android.widget.TextView
 import android.widget.Toast
 import dev.tsuitara.data.DistanceMath
 import dev.tsuitara.data.GeofencePlanner
+import dev.tsuitara.data.ImportResultFeedback
+import dev.tsuitara.data.MemoEdit
 import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
 import dev.tsuitara.data.ReminderStore
@@ -539,11 +541,9 @@ class MainActivity : Activity() {
             .setTitle(R.string.memos)
             .setView(padding)
             .setPositiveButton(R.string.save) { _, _ ->
-                val existingByText = place.memos.associateBy { it.text }
-                val memos = input.text.toString().lines()
-                    .map { it.trim() }
-                    .filter { it.isNotEmpty() }
-                    .map { text -> existingByText[text] ?: store.newMemo(text) }
+                val memos = MemoEdit.memosFromLines(input.text.toString(), place.memos) { text ->
+                    store.newMemo(text)
+                }
                 store.upsert(place.copy(memos = memos))
                 refreshData()
             }
@@ -610,7 +610,7 @@ class MainActivity : Activity() {
                 ?: throw IllegalStateException("No input stream")
             val outcome = store.importJson(json)
             refreshData()
-            if (outcome.places.isEmpty()) toast(R.string.import_failed)
+            if (ImportResultFeedback.isFailure(outcome)) toast(R.string.import_failed)
             else toast(getString(R.string.import_result, outcome.places.size, outcome.errors.size))
         } catch (_: Exception) {
             toast(R.string.import_failed)

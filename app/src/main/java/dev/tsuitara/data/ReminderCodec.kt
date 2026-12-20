@@ -114,13 +114,23 @@ object ReminderCodec {
                     // corrupt each other. Keep both, as mergePlaces does for
                     // collisions with existing places, but say so.
                     errors.add("place[$index] has a duplicate id; it was imported as a copy")
-                    places.add(normalizedPlace.copy(id = UUID.randomUUID().toString()))
+                    places.add(normalizedPlace.copy(id = uniqueCopyId(normalizedPlace.id, seenIds)))
                 }
             } catch (error: IllegalArgumentException) {
                 errors.add("place[$index]: ${error.message}")
             }
         }
         return ImportOutcome(places, errors)
+    }
+
+    private fun uniqueCopyId(baseId: String, seenIds: MutableSet<String>): String {
+        var copyIndex = 1
+        var copyId = "$baseId-copy-$copyIndex"
+        while (!seenIds.add(copyId)) {
+            copyIndex++
+            copyId = "$baseId-copy-$copyIndex"
+        }
+        return copyId
     }
 
     fun mergePlaces(existing: List<PlaceReminder>, imported: List<PlaceReminder>): List<PlaceReminder> {
@@ -217,11 +227,7 @@ object ReminderCodec {
                     requestedId
                 } else {
                     entryErrors.add("place[$index].memo[$memoIndex] has a duplicate id; it was imported as a copy")
-                    var copyId = UUID.randomUUID().toString()
-                    while (!seenMemoIds.add(copyId)) {
-                        copyId = UUID.randomUUID().toString()
-                    }
-                    copyId
+                    uniqueCopyId(requestedId, seenMemoIds)
                 }
                 MemoItem(
                     id = memoId,
