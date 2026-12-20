@@ -39,6 +39,8 @@ while IFS= read -r file; do R_FILES+=("$file"); done < <(find "$V/r-java" -name 
 javac --release 8 -Xlint:-options -cp "$ANDROID_JAR" -d "$V/r-classes" "${R_FILES[@]}"
 PURE_FILES=(
   "$ROOT/app/src/main/java/dev/tsuitara/data/GeoModels.kt"
+  "$ROOT/app/src/main/java/dev/tsuitara/data/ImportResultFeedback.kt"
+  "$ROOT/app/src/main/java/dev/tsuitara/data/MemoEdit.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/data/DistanceMath.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/data/GeofencePlan.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/data/MiniJson.kt"

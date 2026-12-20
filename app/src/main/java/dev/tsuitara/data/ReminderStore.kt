@@ -89,7 +89,7 @@ class ReminderStore(context: Context) {
 
     fun newMemo(text: String): MemoItem = MemoItem(
         id = UUID.randomUUID().toString(),
-        text = text.trim(),
+        text = text,
         createdAtEpochMs = System.currentTimeMillis()
     )
 

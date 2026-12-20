@@ -20,7 +20,7 @@
 | 場所をピンで追加 | ボタン「ピンで追加」 | `R.string.add_pin` → `showPinChooser()` | オフライン模式図ダイアログ（§1.2） |
 | 場所を検索で追加 | ボタン「検索で追加」 | `R.string.add_search` → `showSearchDialog()` → `searchPlace(query)` | Android システムジオコーダー。結果は最大5件から選択（`choose_result`）。ジオコーダーが無い・例外の時は `search_error`、座標が未設定または範囲外の結果は `search_unusable` を表示して選択肢から外す |
 | JSON 書き出し | ボタン「書き出し」 | `R.string.export_json` → `startExport()` | SAF `ACTION_CREATE_DOCUMENT`、既定ファイル名 `tsuitara-backup.json`、要求コード `REQUEST_EXPORT = 41` |
-| JSON 読み込み | ボタン「読み込み」 | `R.string.import_json` → `startImport()` | SAF `ACTION_OPEN_DOCUMENT`、要求コード `REQUEST_IMPORT = 42`。結果は `import_result`（件数とエラー数）で表示 |
+| JSON 読み込み | ボタン「読み込み」 | `R.string.import_json` → `startImport()` | SAF `ACTION_OPEN_DOCUMENT`、要求コード `REQUEST_IMPORT = 42`。結果は `import_result`（件数とエラー数）で表示。有効で0件の backup は成功する no-op として同じ結果表示になり、場所が1件も取り込めず error がある場合だけ `import_failed` |
 | 保存データの読み込みエラー表示 | 起動・再表示時の自動表示 | `ReminderStore.lastLoadErrors`、`R.string.load_warning` | 読み込み問題が前回表示分と変わった時だけトースト |
 
 ### 1.2 ピン画面（オフライン模式図）
@@ -58,7 +58,7 @@
 
 | 機能 | 識別子 | 備考 |
 |---|---|---|
-| メモの一括編集 | 入力欄 `input`（`R.string.notes_hint`）、保存は `R.string.save` | 1行 = 1メモ。空行は除去、既存メモは本文が同じなら ID と作成時刻を保持、新規行は `ReminderStore.newMemo(text)` |
+| メモの一括編集 | 入力欄 `input`（`R.string.notes_hint`）、保存は `R.string.save` | 1行 = 1メモ。空白だけの行は除去。前後の空白は trim せず本文として保持。未編集のまま保存した場合は改行を含む既存メモもそのまま保持。編集時は本文が同じ既存メモを順に1回ずつ再利用して ID と作成時刻を保持、新規行は `ReminderStore.newMemo(text)` |
 
 ### 1.6 権限まわり（`MainActivity`）
 
@@ -92,7 +92,7 @@
 | 原子的な書き込み | `AtomicFileWrite.writeText(...)` | 一時ファイルへ書いて fsync し、rename で差し替える |
 | JSON 形式 | `ReminderCodec`、`MiniJson`（自前 JSON 実装） | 形式名 `tsuitara-reminders`、形式版 `FORMAT_VERSION = 1` |
 | 書き出し | `ReminderCodec.exportJson(places, exportedAtEpochMs)` | — |
-| 読み込みと統合 | `ReminderCodec.importJson(...)` / `importStoredJson(...)` / `mergePlaces(...)` | ID が重なる取り込み場所は複製として保持（元の場所を壊さない）。保存データ読み込み（`importStoredJson`）にはサイズ上限を適用しない |
+| 読み込みと統合 | `ReminderCodec.importJson(...)` / `importStoredJson(...)` / `mergePlaces(...)` | ID が重なる取り込み場所は複製として保持（元の場所を壊さない）。重複 ID の複製用接尾辞は同じ入力から同じ値へ再生成される。保存データ読み込み（`importStoredJson`）にはサイズ上限を適用しない |
 | 読み込みサイズ制限つき読み取り | `ReminderCodec.readUtf8Bounded(input, maxBytes)` | 既定上限は §3 |
 | 座標と距離の計算 | `DistanceMath`（`haversineMeters(...)`、`validLatitude(...)`、`validLongitude(...)`、編集用文字列化 `editableCoordinate(...)` / `editableRadius(...)`） | 地球半径 6,371,000m |
 
@@ -142,7 +142,7 @@
 ## 4. 確かめ方
 
 - 全体検証: `./tools/verify.sh`
-  - ロジックテスト（`app/src/test/kotlin/dev/tsuitara/LogicTests.kt` のテスト関数 46 件）を kotlinc でコンパイルして実行
+  - ロジックテスト（`app/src/test/kotlin/dev/tsuitara/LogicTests.kt` のテスト関数 49 件）を kotlinc でコンパイルして実行
   - 全 Kotlin ソースが `platforms/android-35/android.jar` に対してコンパイルできること
   - `aapt2 compile` / `link` によるリソース検証
   - `values` と `values-ja` の文字列キー一致

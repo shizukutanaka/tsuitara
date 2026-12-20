@@ -4,8 +4,10 @@ import android.app.PendingIntent
 import dev.tsuitara.data.AtomicFileWrite
 import dev.tsuitara.data.DistanceMath
 import dev.tsuitara.data.GeofencePlanner
+import dev.tsuitara.data.ImportResultFeedback
 import dev.tsuitara.data.LocationReference
 import dev.tsuitara.data.MemoItem
+import dev.tsuitara.data.MemoEdit
 import dev.tsuitara.data.MiniJson
 import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
@@ -215,6 +217,76 @@ private fun testImportEpochTimestampValidation() {
     check(boundaryPlace.createdAtEpochMs == Long.MIN_VALUE, "minimum long timestamp round trip")
     check(boundaryPlace.updatedAtEpochMs == Long.MAX_VALUE, "maximum long timestamp round trip")
     check(boundaryPlace.memos.single().createdAtEpochMs == Long.MAX_VALUE, "maximum long memo timestamp round trip")
+}
+
+private fun testStoredDuplicateIdRepairIsStable() {
+    val duplicatePlaces = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"dup-place","name":"one","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[]},{"id":"dup-place","name":"two","latitude":30,"longitude":40,"trigger":"leave","paused":false,"createdAtEpochMs":801,"updatedAtEpochMs":1001,"memos":[]}]}"""
+    val firstOutcome = ReminderCodec.importStoredJson(duplicatePlaces, 3000L)
+    val secondOutcome = ReminderCodec.importStoredJson(duplicatePlaces, 3000L)
+    check(firstOutcome.places.size == 2, "duplicate stored place ids still produce two repaired places")
+    check(firstOutcome.places.map { it.id }.toSet().size == 2, "duplicate stored place ids are repaired to unique ids")
+    check(
+        firstOutcome.places.map { it.id } == secondOutcome.places.map { it.id },
+        "stored duplicate place id repair is stable across reloads: first=${firstOutcome.places.map { it.id }} second=${secondOutcome.places.map { it.id }}"
+    )
+
+    val duplicateMemos = """{"format":"tsuitara-reminders","version":1,"places":[{"id":"p","name":"probe","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"createdAtEpochMs":800,"updatedAtEpochMs":1000,"memos":[{"id":"dup-memo","text":"one","createdAtEpochMs":900},{"id":"dup-memo","text":"two","createdAtEpochMs":901}]}]}"""
+    val firstMemoOutcome = ReminderCodec.importStoredJson(duplicateMemos, 3000L)
+    val secondMemoOutcome = ReminderCodec.importStoredJson(duplicateMemos, 3000L)
+    val firstMemoIds = firstMemoOutcome.places.single().memos.map { it.id }
+    val secondMemoIds = secondMemoOutcome.places.single().memos.map { it.id }
+    check(firstMemoIds.toSet().size == 2, "duplicate stored memo ids are repaired to unique ids")
+    check(firstMemoIds == secondMemoIds, "stored duplicate memo id repair is stable across reloads: first=$firstMemoIds second=$secondMemoIds")
+}
+
+private fun testImportResultFailureClassification() {
+    val validEmpty = ReminderCodec.importJson("""{"format":"tsuitara-reminders","version":1,"places":[]}""", 10L)
+    check(validEmpty.places.isEmpty() && validEmpty.errors.isEmpty(), "valid empty backup probe setup incomplete")
+    check(!ImportResultFeedback.isFailure(validEmpty), "a valid empty backup is a successful no-op import, not a failure")
+
+    val malformed = ReminderCodec.importJson("not-json", 10L)
+    check(ImportResultFeedback.isFailure(malformed), "a malformed backup remains an import failure")
+
+    val invalidOnly = ReminderCodec.importJson("""{"format":"tsuitara-reminders","version":1,"places":[{"name":"bad","latitude":200,"longitude":10,"trigger":"arrive","paused":false}]}""", 10L)
+    check(ImportResultFeedback.isFailure(invalidOnly), "a backup whose places are all rejected remains an import failure")
+
+    val partial = ReminderCodec.importJson("""{"format":"tsuitara-reminders","version":1,"places":[{"name":"bad","latitude":200,"longitude":10,"trigger":"arrive","paused":false},{"id":"ok","name":"ok","latitude":10,"longitude":20,"trigger":"leave","paused":false,"memos":[]}]}""", 10L)
+    check(!ImportResultFeedback.isFailure(partial), "a partially successful import is not shown as a total failure")
+}
+
+private fun testMemoEditorPreservesIdentityAndWhitespace() {
+    val first = MemoItem("memo-first", "同じ本文", 900L)
+    val second = MemoItem("memo-second", "同じ本文", 901L)
+    val rebuilt = MemoEdit.memosFromLines("同じ本文\n同じ本文", listOf(first, second)) { text ->
+        MemoItem("created-$text", text, 999L)
+    }
+    check(rebuilt.map { it.id } == listOf("memo-first", "memo-second"), "duplicate memo lines reuse each existing memo identity once: ${rebuilt.map { it.id }}")
+    check(rebuilt[0] == first && rebuilt[1] == second, "duplicate memo lines keep their original creation times")
+
+    val spaced = MemoItem("memo-spaced", "  牛乳を買う  ", 902L)
+    val preserved = MemoEdit.memosFromLines("  牛乳を買う  ", listOf(spaced)) { text ->
+        MemoItem("created-$text", text, 999L)
+    }
+    check(preserved.single() == spaced, "edge whitespace in an existing memo is preserved by the memo editor")
+
+    val multiline = MemoItem("memo-multiline", "一行目\n二行目", 903L)
+    val unchanged = MemoEdit.memosFromLines("一行目\n二行目", listOf(multiline)) { text ->
+        MemoItem("created-$text", text, 999L)
+    }
+    check(unchanged.single() == multiline, "saving an unchanged memo editor does not split an existing multiline memo")
+
+    var createdText: String? = null
+    val created = MemoEdit.memosFromLines("  新しいメモ  ", emptyList()) { text ->
+        createdText = text
+        MemoItem("created", text, 999L)
+    }
+    check(createdText == "  新しいメモ  ", "edge whitespace in a new memo is passed through without silent trimming: <$createdText>")
+    check(created.single().text == "  新しいメモ  ", "new memo whitespace remains in the saved memo text")
+
+    val withoutBlankLines = MemoEdit.memosFromLines("\n \t\n牛乳", emptyList()) { text ->
+        MemoItem("created", text, 999L)
+    }
+    check(withoutBlankLines.map { it.text } == listOf("牛乳"), "blank memo editor lines are still removed")
 }
 
 private fun testImportDuplicateMemoIds() {
@@ -1475,6 +1547,9 @@ fun main() {
         "ReminderCodec validation and merge" to ::testCodecValidationAndMerge,
         "Import duplicate and blank ids" to ::testImportDuplicateAndBlankIds,
         "Import epoch timestamp validation" to ::testImportEpochTimestampValidation,
+        "Stored duplicate id repair is stable" to ::testStoredDuplicateIdRepairIsStable,
+        "Import result failure classification" to ::testImportResultFailureClassification,
+        "Memo editor preserves identity and whitespace" to ::testMemoEditorPreservesIdentityAndWhitespace,
         "Import duplicate memo ids" to ::testImportDuplicateMemoIds,
         "Import type-confused ids" to ::testImportTypeConfusedIds,
         "Geocoder coordinate validation" to ::testGeocoderCoordinateValidation,
