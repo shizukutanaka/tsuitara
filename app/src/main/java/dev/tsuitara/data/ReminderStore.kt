@@ -2,11 +2,20 @@ package dev.tsuitara.data
 
 import android.content.Context
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 
-class ReminderStore(context: Context) {
-    private val appContext = context.applicationContext
-    private val file = File(appContext.filesDir, "tsuitara-reminders.json")
+class ReminderStore internal constructor(private val file: File) {
+    constructor(context: Context) : this(File(context.applicationContext.filesDir, "tsuitara-reminders.json"))
+
+    private val unreadableBackupFile = File(file.absolutePath + ".unreadable")
+
+    private data class StoredData(
+        val places: List<PlaceReminder>,
+        val errors: List<String>,
+        val bytesToPreserve: ByteArray?,
+        val sourceReadFailed: Boolean
+    )
 
     /**
      * Problems reported by the most recent [load] (for example a duplicated
@@ -20,59 +29,87 @@ class ReminderStore(context: Context) {
     var lastLoadErrors: List<String> = emptyList()
         private set
 
-    @Synchronized
-    fun load(): List<PlaceReminder> {
+    private fun readError(error: Exception): String =
+        "saved data could not be read: ${error.message ?: error.javaClass.simpleName}"
+
+    private fun readStoredData(): StoredData {
         if (!file.exists()) {
-            lastLoadErrors = emptyList()
-            return emptyList()
+            return StoredData(emptyList(), emptyList(), null, sourceReadFailed = false)
+        }
+        val bytes = try {
+            file.readBytes()
+        } catch (error: Exception) {
+            return StoredData(emptyList(), listOf(readError(error)), null, sourceReadFailed = true)
         }
         return try {
-            val outcome = ReminderCodec.importStoredJson(ReminderCodec.decodeUtf8Strict(file.readBytes()))
-            lastLoadErrors = outcome.errors
-            outcome.places
-        } catch (error: Exception) {
-            lastLoadErrors = listOf(
-                "saved data could not be read: ${error.message ?: error.javaClass.simpleName}"
+            val outcome = ReminderCodec.importStoredJson(ReminderCodec.decodeUtf8Strict(bytes))
+            StoredData(
+                places = outcome.places,
+                errors = outcome.errors,
+                bytesToPreserve = if (outcome.errors.isEmpty()) null else bytes,
+                sourceReadFailed = false
             )
-            emptyList()
+        } catch (error: Exception) {
+            StoredData(emptyList(), listOf(readError(error)), bytes, sourceReadFailed = false)
         }
     }
 
-    @Synchronized
-    fun replaceAll(places: List<PlaceReminder>) {
+    private fun readAndRecord(): StoredData {
+        val stored = readStoredData()
+        lastLoadErrors = stored.errors
+        return stored
+    }
+
+    private fun writeAll(places: List<PlaceReminder>, stored: StoredData) {
+        if (stored.sourceReadFailed) {
+            throw IOException("saved data exists but could not be read; refusing to overwrite it")
+        }
+        stored.bytesToPreserve?.let { AtomicFileWrite.writeBytes(unreadableBackupFile, it) }
         val normalized = places.map { it.normalized() }.filter { it.isValid() }
         AtomicFileWrite.writeText(file, ReminderCodec.exportJson(normalized, System.currentTimeMillis()))
+    }
+
+    @Synchronized
+    fun load(): List<PlaceReminder> = readAndRecord().places
+
+    @Synchronized
+    fun replaceAll(places: List<PlaceReminder>) {
+        writeAll(places, readAndRecord())
     }
 
     @Synchronized
     fun upsert(place: PlaceReminder): PlaceReminder {
         val now = System.currentTimeMillis()
         val fixed = place.normalized().copy(updatedAtEpochMs = now)
-        val current = load().toMutableList()
+        val stored = readAndRecord()
+        val current = stored.places.toMutableList()
         val index = current.indexOfFirst { it.id == fixed.id }
         if (index >= 0) current[index] = fixed else current.add(fixed.copy(createdAtEpochMs = now))
-        replaceAll(current)
+        writeAll(current, stored)
         return fixed
     }
 
     @Synchronized
     fun delete(id: String) {
-        replaceAll(load().filterNot { it.id == id })
+        val stored = readAndRecord()
+        writeAll(stored.places.filterNot { it.id == id }, stored)
     }
 
     @Synchronized
     fun setPaused(id: String, paused: Boolean) {
         val now = System.currentTimeMillis()
-        replaceAll(load().map {
+        val stored = readAndRecord()
+        writeAll(stored.places.map {
             if (it.id == id) it.withPaused(paused, now) else it
-        })
+        }, stored)
     }
 
     @Synchronized
     fun updateObservedInside(id: String, inside: Boolean) {
-        replaceAll(load().map {
+        val stored = readAndRecord()
+        writeAll(stored.places.map {
             if (it.id == id) it.copy(lastObservedInside = inside) else it
-        })
+        }, stored)
     }
 
     @Synchronized
@@ -82,7 +119,8 @@ class ReminderStore(context: Context) {
     fun importJson(json: String): ImportOutcome {
         val outcome = ReminderCodec.importJson(json)
         if (outcome.places.isNotEmpty()) {
-            replaceAll(ReminderCodec.mergePlaces(load(), outcome.places))
+            val stored = readAndRecord()
+            writeAll(ReminderCodec.mergePlaces(stored.places, outcome.places), stored)
         }
         return outcome
     }
