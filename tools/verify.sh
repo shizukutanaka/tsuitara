@@ -46,6 +46,7 @@ PURE_FILES=(
   "$ROOT/app/src/main/java/dev/tsuitara/data/MiniJson.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/data/ReminderCodec.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/data/AtomicFileWrite.kt"
+  "$ROOT/app/src/main/java/dev/tsuitara/data/ReminderStore.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/MonitoringRestore.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/GeofenceRefreshController.kt"
   "$ROOT/app/src/main/java/dev/tsuitara/geo/RegistrationPorts.kt"

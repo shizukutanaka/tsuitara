@@ -11,6 +11,7 @@ import dev.tsuitara.data.MemoEdit
 import dev.tsuitara.data.MiniJson
 import dev.tsuitara.data.PlaceReminder
 import dev.tsuitara.data.ReminderCodec
+import dev.tsuitara.data.ReminderStore
 import dev.tsuitara.data.RotationFence
 import dev.tsuitara.data.TriggerKind
 import dev.tsuitara.geo.ExitBeginResult
@@ -36,6 +37,7 @@ import dev.tsuitara.geo.TransitionObservation
 import dev.tsuitara.geo.TransitionThrottle
 import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
 import java.math.BigDecimal
 import java.nio.file.Files
 import kotlin.math.abs
@@ -1517,6 +1519,112 @@ private fun testExtremeCoordinateDistance() {
     checkClose(20015086.796, nearAntipodalDistance, 1.0, "near-antipodal distance stays near half the earth circumference")
 }
 
+private fun withReminderStoreDir(block: (File, File, ReminderStore) -> Unit) {
+    val directory = Files.createTempDirectory("tsuitara-store").toFile()
+    try {
+        val target = File(directory, "tsuitara-reminders.json")
+        block(target, File(directory, "tsuitara-reminders.json.unreadable"), ReminderStore(target))
+    } finally {
+        directory.deleteRecursively()
+    }
+}
+
+private fun testUnreadableStoredDataOverwriteGuard() {
+    withReminderStoreDir { target, backup, store ->
+        check(store.load().isEmpty(), "an absent store starts empty")
+        check(store.lastLoadErrors.isEmpty(), "an absent store is not a read failure")
+        store.upsert(store.newPlace("first", 35.0, 139.0, 200f, TriggerKind.ARRIVE))
+        check(target.isFile, "a write to an absent store creates the primary file")
+        check(!backup.exists(), "a write to an absent store does not create an unreadable-data backup")
+        val existing = store.load().single()
+        store.upsert(existing.copy(name = "renamed"))
+        check(!backup.exists(), "a write after a clean read does not create an unreadable-data backup")
+    }
+
+    listOf(
+        "malformed JSON" to "not-json".toByteArray(Charsets.UTF_8),
+        "malformed UTF-8" to byteArrayOf('{'.code.toByte(), 0xC3.toByte(), 'X'.code.toByte(), '}'.code.toByte())
+    ).forEach { (label, brokenBytes) ->
+        withReminderStoreDir { target, backup, store ->
+            target.writeBytes(brokenBytes)
+            check(store.load().isEmpty(), "$label does not load as reminders")
+            check(store.lastLoadErrors.isNotEmpty(), "$label is reported as a load failure")
+            store.upsert(store.newPlace("replacement", 35.0, 139.0, 200f, TriggerKind.ARRIVE))
+            check(backup.readBytes().contentEquals(brokenBytes), "$label is preserved byte-for-byte before overwrite")
+            check(!target.readBytes().contentEquals(brokenBytes), "$label is replaced in the primary file after preservation")
+            val rewritten = ReminderCodec.importStoredJson(target.readText(Charsets.UTF_8), 0L)
+            check(rewritten.places.size == 1, "$label overwrite keeps the newly saved place in the primary file")
+        }
+    }
+
+    withReminderStoreDir { target, backup, store ->
+        val brokenBytes = "not-json".toByteArray(Charsets.UTF_8)
+        target.writeBytes(brokenBytes)
+        store.updateObservedInside("missing-place", inside = true)
+        check(backup.readBytes().contentEquals(brokenBytes), "an automatic observed-state write preserves unreadable bytes before overwrite")
+        val rewritten = ReminderCodec.importStoredJson(target.readText(Charsets.UTF_8), 0L)
+        check(rewritten.errors.isEmpty() && rewritten.places.isEmpty(), "an automatic observed-state write leaves a valid empty primary file")
+    }
+
+    withReminderStoreDir { target, backup, store ->
+        val brokenBytes = "not-json".toByteArray(Charsets.UTF_8)
+        target.writeBytes(brokenBytes)
+        val outcome = store.importJson(ReminderCodec.exportJson(listOf(samplePlace(id = "imported")), 0L))
+        check(outcome.errors.isEmpty(), "the replacement import itself remains valid")
+        check(backup.readBytes().contentEquals(brokenBytes), "an import preserves unreadable stored bytes before overwrite")
+        val rewritten = ReminderCodec.importStoredJson(target.readText(Charsets.UTF_8), 0L)
+        check(rewritten.places.map { it.id } == listOf("imported"), "an import can still write its valid replacement data after preservation")
+    }
+
+    val partialJson = """{"format":"tsuitara-reminders","version":1,"places":[""" +
+        """{"id":"good","name":"good","latitude":10,"longitude":20,"trigger":"arrive","paused":false,"memos":[]},""" +
+        """{"id":"bad","name":"bad","latitude":200,"longitude":20,"trigger":"arrive","paused":false,"memos":[]}]}"""
+    withReminderStoreDir { target, backup, store ->
+        target.writeText(partialJson, Charsets.UTF_8)
+        val loaded = store.load()
+        check(loaded.map { it.id } == listOf("good"), "a partially invalid store keeps readable places")
+        check(store.lastLoadErrors.isNotEmpty(), "a partially invalid store is reported as a load problem")
+        val added = store.newPlace("added", 35.0, 139.0, 200f, TriggerKind.ARRIVE)
+        store.upsert(added)
+        check(
+            backup.readBytes().contentEquals(partialJson.toByteArray(Charsets.UTF_8)),
+            "partially invalid source bytes are preserved byte-for-byte before overwrite"
+        )
+        val rewritten = ReminderCodec.importStoredJson(target.readText(Charsets.UTF_8), 0L)
+        check(rewritten.errors.isEmpty(), "the rewritten primary file is valid after a partially invalid overwrite")
+        check(rewritten.places.map { it.id }.containsAll(listOf("good", added.id)), "readable existing data survives the overwrite")
+    }
+
+    withReminderStoreDir { target, backup, store ->
+        target.mkdirs()
+        check(store.load().isEmpty(), "an unreadable store path does not load as reminders")
+        check(store.lastLoadErrors.isNotEmpty(), "an unreadable store path is reported as a load failure")
+        var refused = false
+        try {
+            store.upsert(store.newPlace("refused", 35.0, 139.0, 200f, TriggerKind.ARRIVE))
+        } catch (_: IOException) {
+            refused = true
+        }
+        check(refused, "a store whose bytes cannot be read refuses overwrite instead of discarding them")
+        check(target.isDirectory, "a refused overwrite leaves the unreadable path untouched")
+        check(!backup.exists(), "a refused overwrite does not fabricate an unreadable-data backup")
+    }
+
+    withReminderStoreDir { target, backup, store ->
+        val brokenBytes = "not-json".toByteArray(Charsets.UTF_8)
+        target.writeBytes(brokenBytes)
+        backup.mkdirs()
+        var failedBeforeOverwrite = false
+        try {
+            store.upsert(store.newPlace("not-written", 35.0, 139.0, 200f, TriggerKind.ARRIVE))
+        } catch (_: IOException) {
+            failedBeforeOverwrite = true
+        }
+        check(failedBeforeOverwrite, "a failed preservation write stops the overwrite")
+        check(target.readBytes().contentEquals(brokenBytes), "a failed preservation write leaves the primary bytes intact")
+    }
+}
+
 private fun testAtomicFileWrite() {
     val directory = Files.createTempDirectory("tsuitara-atomic").toFile()
     try {
@@ -1589,6 +1697,7 @@ fun main() {
         "Name length round trip" to ::testNameLengthRoundTrip,
         "DistanceMath and normalization" to ::testDistanceAndNormalization,
         "Extreme coordinate distance" to ::testExtremeCoordinateDistance,
+        "Unreadable stored data overwrite guard" to ::testUnreadableStoredDataOverwriteGuard,
         "Atomic file write" to ::testAtomicFileWrite
     )
     var passed = 0
